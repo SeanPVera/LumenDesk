@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-LumenDesk is a native SwiftUI smart-lighting controller for macOS 13+ and iOS 16+ that speaks the LIFX and Govee LAN protocols directly over UDP and Nanoleaf's local HTTP API (plus its UDP external-control stream) — local-first, with no cloud accounts, vendor SDKs, or third-party package dependencies (pure Apple frameworks, no SPM/CocoaPods). A single multiplatform `LumenDesk` target builds for both platforms from the same scheme.
+LumenDesk is a native SwiftUI smart-lighting controller for macOS 13+ and iOS 16+ that speaks the LIFX and Govee LAN protocols directly over UDP and Nanoleaf's local HTTP API (plus its UDP external-control stream) — local-first, with no user accounts, vendor SDKs or package managers (no SPM/CocoaPods). The exceptions are both recent and both for the dormant iLightShow client (see Architecture): Google's Brotli decoder, vendored as C source under `Vendor/brotli` (MIT), and that client's own calls to `api.ilightshow.app`, the only code that talks to anything past the LAN. One multiplatform `LumenDesk` app target builds for both platforms from the same scheme, alongside a `Brotli` static library and the macOS-only `LumenDeskTests` bundle.
 
 ## Build and test commands
 
-Building and testing require macOS with Xcode 15+. In a Linux session there is no way to compile Swift here; CI (`.github/workflows/build.yml`) is the verification path — keep changes consistent with what it checks.
+Building and testing require macOS with Xcode 16+ (the generated project is object version 77). In a Linux session there is no way to compile Swift here; CI (`.github/workflows/build.yml`) is the verification path — keep changes consistent with what it checks.
 
 ```sh
 # Run unit tests (LumenDeskTests is a macOS-only test bundle)
@@ -56,6 +56,16 @@ python3 -c 'import plistlib, sys; [plistlib.load(open(p, "rb")) for p in sys.arg
 
 # Swift syntax only, where a Swift toolchain is installed
 git ls-files -z '*.swift' | xargs -0 swiftc -parse
+
+# Regenerate project.pbxproj after adding, renaming or deleting a file.
+# XcodeGen 2.49.0 builds from source with the Linux Swift toolchain (a few
+# minutes) and reproduces the committed project byte for byte. It needs
+# $USER set, and it also rewrites Info.plist and the shared scheme: keep
+# neither change.
+git clone --depth 1 --branch 2.49.0 https://github.com/yonaskolb/XcodeGen.git "${TMPDIR:-/tmp}/xcodegen"
+(cd "${TMPDIR:-/tmp}/xcodegen" && swift build -c release --product xcodegen)
+USER=${USER:-root} "${TMPDIR:-/tmp}/xcodegen/.build/release/xcodegen" generate --spec project.yml
+git checkout -- LumenDesk/Info.plist LumenDesk.xcodeproj/xcshareddata/xcschemes/LumenDesk.xcscheme
 ```
 
 `swiftc -parse` catches syntax errors and nothing more. Full type-checking is not possible on Linux because the code imports SwiftUI and AppKit, so type errors, the XCTest suite, `xcrun actool` and the iOS build only surface in CI.
@@ -67,23 +77,21 @@ Other tooling:
 
 There is no browser client, Node bridge, design prototype or GitHub Pages site: commit 140ee57 deleted `web/`, `design-prototype/` and `.github/workflows/deploy-pages.yml`, so the Swift encoders have no JavaScript ports to keep in lockstep. Mentions of them in `NANOLEAF_SHAPES_PARITY.md` and `docs/direction-a-implementation.md` are historical records.
 
-## Adding, renaming, or deleting Swift files
+## Adding, renaming, or deleting files
 
-`LumenDesk.xcodeproj/project.pbxproj` references every source file explicitly (no file-system-synchronized groups), using hand-maintained synthetic IDs: `A…` file references, `B…` build files (same suffix as the file reference), `C…` groups. There are four series:
+`project.yml` is the project definition. Since 344e7f3 (#177), `LumenDesk.xcodeproj/project.pbxproj` is XcodeGen output: hashed 24-character IDs, object version 77, and one group per folder. The hand-numbered `A1…`–`A4…` IDs that older commits, PRs and CLAUDE.md revisions describe are gone, so don't hand-number entries. A new file compiles only once it is in the committed `project.pbxproj`, because CI builds that file and never runs XcodeGen.
 
-| Series | Holds | Group |
+`project.yml` globs whole folders, so a file's folder decides its target:
+
+| Target | Sources | Notes |
 |---|---|---|
-| `A1`/`B1` | App files in `Models/`, `Services/`, `Services/LIFX/`, `Services/Govee/`, `Views/` and the top level | The matching `C1…` subgroup; `path` is the bare file name |
-| `A2`/`B2` | Test files | `C200000000000000000001 /* LumenDeskTests */` |
-| `A3`/`B3` | Nanoleaf (`Services/Nanoleaf/`, its views, `LossyCodable.swift`) and Nanoleaf tests | The root `C100000000000000000002 /* LumenDesk */` group with a folder-relative `path` such as `Services/Nanoleaf/NanoleafClient.swift`; tests in the test group |
-| `A4`/`B4` | Polar-era files in `Design/`, `Views/LightPages/` and a few others | Root group with a folder-relative `path`; tests in the test group |
+| `LumenDesk` (app, macOS + iOS) | everything under `LumenDesk/`, except `Resources/Fonts`, which is copied in as a folder resource | Bridging header `LumenDesk/BrotliBridge.h`; links `-lsqlite3`; depends on `Brotli` |
+| `Brotli` (static library) | `Vendor/brotli/c/common`, `dec` and `enc`, minus the two dictionary blobs and `static_init_lazy.cc` | C11. Production uses only the decoder; the encoder is reached from `#if DEBUG` code |
+| `LumenDeskTests` (macOS unit-test bundle) | everything under `LumenDeskTests/` | Its own `BrotliBridge.h`; built for the scheme's test action only, so Run, Analyze and Archive don't build it |
 
-`Services/Nanoleaf/`, `Design/` and `Views/LightPages/` have no group of their own, which is why their files hang off the root group with folder-relative paths. For a new file in a folder that has a `C1` subgroup, take the next unused `A1`/`B1` suffix (`A2`/`B2` for a test); grep the pbxproj before choosing, because suffixes are only unique strings and some series skip. A new `.swift` file does not compile until it appears in the pbxproj. Either:
+After adding, renaming or deleting a file, regenerate: `xcodegen generate` on macOS, or the Linux recipe under Build and test commands. Because the IDs are hashed from the project's structure, regenerating changes only the entries for the files that changed; any other change in the diff means a different XcodeGen version or a `project.yml` edit. Hand-editing is still possible (a `PBXFileReference`, a `PBXBuildFile`, a group child and a Sources-phase entry, with fresh 24-character hex IDs), but the next regeneration replaces those IDs.
 
-1. Edit `project.pbxproj` directly, adding a `PBXFileReference`, a `PBXBuildFile`, a group child entry, and a Sources-phase entry (`D1…` app, `D2…` tests); or
-2. On macOS, run `xcodegen generate` — `project.yml` is the declarative project definition and globs whole directories, so files on disk are picked up automatically (it assigns its own IDs).
-
-If you change build settings, change them in `project.yml` as well so regeneration doesn't lose them.
+Build settings live in `project.yml` only: anything set only in `project.pbxproj` is lost at the next regeneration. The comments in `project.yml` record the settings XcodeGen drops or gets wrong by default (`TEST_HOST`, `CODE_SIGN_IDENTITY`, `DEAD_CODE_STRIPPING`, the macOS runpath); keep them.
 
 ## Architecture
 
@@ -154,6 +162,15 @@ Flow: `AudioCaptureService` (ScreenCaptureKit system audio on macOS, AVAudioEngi
 - Live frames never emit persistent `ptReal` writes — RGBIC devices get the volatile razer stream only.
 - Photosensitivity-safe mode is on by default; `FlashSafetyLimiter` enforces a non-configurable hard ceiling of 3 flashes/second that no code path may bypass. Reduced Motion also disables flashes.
 - `BeatTracker.beatsPerBar` stays 4. Metre detection is an overlay (`MetreTracker` in the same file) so existing downbeat tests keep passing.
+
+### iLightShow analysis client (dormant)
+
+`Services/Ils/` (#177) fetches a track's beat analysis from iLightShow's server by ISRC. **Nothing calls it yet**: no view, LightManager path or Music Mode code references any `Ils` type. README's "no account, cloud authority" line holds only while that stays true, so wiring it in means updating README and the overview above in the same change.
+
+- `IlsClient` (an `actor`) runs `POST /ils/app-auth/challenge`, then `POST /ils/app-auth/enroll/{platform}`, then a DPoP-authenticated `GET /ils/v3/isrc/{isrc}` against `api.ilightshow.app`. It allows 20 s per request and 40 s per resource, caps a response at 8 MiB, validates the ISRC before it becomes a path component, and retries once after a 401.
+- `IlsDPoP.swift` holds the P-256 signing key and `IlsKeychain`, a `ThisDeviceOnly` Keychain store. `IlsClient` keeps the access token there too, bound to the key's RFC 7638 thumbprint, so a token outliving its key is thrown away.
+- `IlsCrypto` → `IlsBrotli` → `IlsAnalysis`: AES-256-GCM open, Brotli decode (16 MiB ceiling), then a protobuf decode into 100 Hz frames. `IlsAnalysis.beatMap` maps the result onto Music Mode's `BeatMap` (`Services/BeatMap.swift`). The encoders (`IlsCrypto.seal`, `IlsBrotli.compress`) are `#if DEBUG`, for building test fixtures.
+- Its own comments say the wire format, the decryption key and the auth flow were read from the iLightShow 4.0.0-beta Android APK, and that macOS enrollment depends on a matching server-side change. `IlsBundleTests` builds synthetic bundles; no test or CI step contacts the real server.
 
 ### Views and navigation
 

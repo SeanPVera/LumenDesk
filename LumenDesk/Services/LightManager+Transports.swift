@@ -13,6 +13,7 @@ extension LightManager: LIFXClientDelegate {
         Task { @MainActor in
             guard self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
             let id = "lifx:\(macHex)"
+            self.trace(.debug, .lifx, "Discovery reply from \(macHex) at \(address)")
             if let existing = self.device(withID: id) {
                 self.scanResponseCount += 1
                 let oldAddress = existing.address
@@ -35,6 +36,11 @@ extension LightManager: LIFXClientDelegate {
             guard self.demoWorkspaceController.acceptsLiveNetworkCallbacks,
                   vendorID == 1,
                   let device = self.device(withID: "lifx:\(macHex)") else { return }
+            if device.productID != productID {
+                let model = LIFXProductCatalog.sku(for: productID)
+                    .map { "product \(productID) (\($0))" } ?? "product \(productID), not in LumenDesk's catalog"
+                self.trace(.info, .lifx, "\(device.label) [\(device.id)] is \(model)")
+            }
             device.productID = productID
             if let sku = LIFXProductCatalog.sku(for: productID) {
                 device.sku = sku
@@ -138,6 +144,7 @@ extension LightManager: GoveeClientDelegate {
         Task { @MainActor in
             guard self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
             let id = "govee:\(deviceID)"
+            self.trace(.debug, .govee, "Discovery reply from \(deviceID)\(sku.map { " (\($0))" } ?? "") at \(address)")
             if let existing = self.device(withID: id) {
                 self.scanResponseCount += 1
                 let oldAddress = existing.address
@@ -224,6 +231,10 @@ extension LightManager: GoveeClientDelegate {
             }
             let device = self.device(withID: id)
             let code = (error as? UDPSocket.SocketError)?.errnoCode
+            // Background polls fail every 30 s while a light is off at the
+            // wall; they are detail, not warnings.
+            self.trace(kind == GoveeClient.backgroundPollKind ? .debug : .warning, .govee,
+                       "\(device?.label ?? deviceID) [\(id)] at \(device?.address ?? "unknown address"): \(kind) send failed: \(error)")
             if let code, UDPSocket.isUnoccupied(code) {
                 // "No route to host" for a light that was discovered a moment
                 // ago means it stopped answering ARP: powered off, asleep, or

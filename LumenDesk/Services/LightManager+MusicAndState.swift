@@ -313,11 +313,51 @@ extension LightManager {
 // MARK: - Second-pass UX services
 
 extension LightManager {
+    /// The save failure the debug log last showed. Saves run on every edit,
+    /// so a disk that stays full would otherwise write one Error per change
+    /// and push everything else out of the log just when it matters.
+    struct PersistenceFailureStreak: Equatable {
+        var message: String
+        /// Identical failures since `message` was logged.
+        var repeats = 0
+        /// Failed saves since the last one that worked.
+        var attempts = 1
+    }
+
     func persistApplicationState() {
         deferredPersistenceTask?.cancel()
         deferredPersistenceTask = nil
         guard demoWorkspaceController.allowsLivePersistence else { return }
-        try? persistenceStore.save(persistedApplicationState())
+        do {
+            try persistenceStore.save(persistedApplicationState())
+            if let streak = persistenceFailureStreak {
+                persistenceFailureStreak = nil
+                trace(.info, .storage,
+                      "Saving works again after \(streak.attempts) failed attempt\(streak.attempts == 1 ? "" : "s")")
+            }
+        } catch {
+            // Still not surfaced as an alert: a full disk would raise one per
+            // change. The log keeps the cause, once; repeats are counted.
+            let message = "Could not save rooms, Looks and settings: \(error.localizedDescription)"
+            guard var streak = persistenceFailureStreak else {
+                persistenceFailureStreak = PersistenceFailureStreak(message: message)
+                trace(.error, .storage, message)
+                return
+            }
+            streak.attempts += 1
+            if streak.message == message {
+                streak.repeats += 1
+            } else {
+                if streak.repeats > 0 {
+                    trace(.error, .storage,
+                          "The previous save failure repeated \(streak.repeats) more time\(streak.repeats == 1 ? "" : "s")")
+                }
+                trace(.error, .storage, message)
+                streak.message = message
+                streak.repeats = 0
+            }
+            persistenceFailureStreak = streak
+        }
     }
 
     func scheduleDeferredPersistence(delayNanoseconds: UInt64 = 250_000_000) {
@@ -396,6 +436,18 @@ extension LightManager {
     func logActivity(_ kind: ActivityEvent.Kind, title: String, detail: String = "", isFailure: Bool = false) {
         activityEvents.insert(ActivityEvent(kind: kind, title: title, detail: detail, isFailure: isFailure), at: 0)
         if activityEvents.count > 250 { activityEvents.removeLast(activityEvents.count - 250) }
+        trace(isFailure ? .warning : .info, Self.debugCategory(for: kind),
+              detail.isEmpty ? title : "\(title): \(detail)")
+    }
+
+    static func debugCategory(for kind: ActivityEvent.Kind) -> DebugLogEntry.Category {
+        switch kind {
+        case .scan: return .discovery
+        case .command, .recovery: return .command
+        case .schedule: return .schedule
+        case .scene: return .scene
+        case .system: return .app
+        }
     }
 
     func aggregatePowerState(for lights: [LightDevice]) -> AggregatePowerState {
@@ -887,6 +939,7 @@ extension LightManager {
         applyWorkspaceState(demoWorkspace)
         effectRuns = [:]
         scheduleErrorClear()
+        debugLog.record(.info, .app, "Sample Room opened; commands now go to simulated lights only")
     }
 
     func exitDemoMode() {
@@ -901,6 +954,7 @@ extension LightManager {
         errorClearTask?.cancel()
         errorClearTask = nil
         guard let restoredWorkspace = demoWorkspaceController.exit() else { return }
+        debugLog.record(.info, .app, "Sample Room closed; back to live lights")
         objectWillChange.send()
         applyWorkspaceState(restoredWorkspace)
         effectRuns = [:]
@@ -956,6 +1010,7 @@ extension LightManager {
         applyWorkspaceState(demoWorkspace)
         effectRuns = [:]
         scheduleErrorClear()
+        debugLog.record(.info, .app, "Sample Room reset")
     }
 
     func cancelWorkspaceTasks() {

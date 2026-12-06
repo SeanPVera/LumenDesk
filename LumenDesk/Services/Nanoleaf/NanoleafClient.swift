@@ -138,6 +138,10 @@ final class NanoleafClient: NSObject {
     private var generation = 0
     private var paused = false
     private var pairingInProgress = false
+    private let debugLog: DebugLog
+    /// The decode diagnostic last logged per controller host, so one that
+    /// stays unreadable is logged once rather than on every 30 s refresh.
+    private var reportedDecodeFailures: [String: String] = [:]
     private var didLoadCredentials = false
 
     /// A single in-flight request per controller with one coalesced successor.
@@ -195,8 +199,10 @@ final class NanoleafClient: NSObject {
          datagrams: NanoleafDatagramSending = NanoleafUDPSender(),
          resolver: NanoleafHostResolving = NanoleafSystemResolver(),
          streamPort: UInt16 = NanoleafStreamPacket.defaultPort,
+         debugLog: DebugLog = .shared,
          uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.credentials = credentials
+        self.debugLog = debugLog
         self.datagrams = datagrams
         self.resolver = resolver
         self.streamPort = streamPort
@@ -838,8 +844,20 @@ final class NanoleafClient: NSObject {
         do {
             info = try NanoleafInfo.read(data)
         } catch {
-            Self.decodeLog.error("Nanoleaf reading was unreadable: \(Self.decodeDiagnostic(error), privacy: .public)")
+            let diagnostic = Self.decodeDiagnostic(error)
+            Self.decodeLog.error("Nanoleaf reading was unreadable: \(diagnostic, privacy: .public)")
+            // Settings › Debug log too, where the person can see which field
+            // failed, once per controller and diagnostic. Host only: the
+            // token is in the path.
+            if reportedDecodeFailures[endpoint.host] != diagnostic {
+                reportedDecodeFailures[endpoint.host] = diagnostic
+                debugLog.record(.warning, .nanoleaf,
+                                "Nanoleaf reading from \(endpoint.host) was unreadable: \(diagnostic)")
+            }
             throw NanoleafError.invalidResponse
+        }
+        if reportedDecodeFailures.removeValue(forKey: endpoint.host) != nil {
+            debugLog.record(.info, .nanoleaf, "Nanoleaf reading from \(endpoint.host) is readable again")
         }
         info.topology = NanoleafTopologyParser.parse(data)
         return info

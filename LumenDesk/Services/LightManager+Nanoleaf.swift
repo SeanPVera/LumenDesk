@@ -16,6 +16,9 @@ extension LightManager {
         }
         nanoleaf.onDiscoveryError = { [weak self] message in
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
+            if self.nanoleafDiscoveryError != message {
+                self.trace(.warning, .nanoleaf, "Discovery: \(message)")
+            }
             self.nanoleafDiscoveryError = message
         }
         nanoleaf.onUpdate = { [weak self] pairing, info in
@@ -40,7 +43,9 @@ extension LightManager {
         shapes.restoreWholeWall = { [weak self] id in self?.restoreWholeWallAfterPreview(id) }
         nanoleaf.onOperationFailure = { [weak self] serial, operation, error in
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
-            self.shapes.didFail(deviceID: "nanoleaf:\(serial)", operation: operation, error: error)
+            let id = "nanoleaf:\(serial)"
+            self.trace(.warning, .nanoleaf, "\(self.device(withID: id)?.label ?? serial) [\(id)]: \(operation.rawValue) failed: \(error.localizedDescription)")
+            self.shapes.didFail(deviceID: id, operation: operation, error: error)
         }
         nanoleaf.onWriteAccepted = { [weak self] serial, operation in
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
@@ -52,7 +57,19 @@ extension LightManager {
         }
         nanoleaf.onStreamStatus = { [weak self] serial, status in
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
-            self.shapes.didChangeStream(deviceID: "nanoleaf:\(serial)", status: status)
+            let id = "nanoleaf:\(serial)"
+            let name = self.device(withID: id)?.label ?? serial
+            switch status {
+            case .idle:
+                self.trace(.debug, .nanoleaf, "\(name) [\(id)]: live stream idle")
+            case .activating(let owner):
+                self.trace(.debug, .nanoleaf, "\(name) [\(id)]: starting live stream for \(owner)")
+            case .streaming(let owner):
+                self.trace(.info, .nanoleaf, "\(name) [\(id)]: live stream running for \(owner)")
+            case .failed(let owner, let error):
+                self.trace(.warning, .nanoleaf, "\(name) [\(id)]: live stream for \(owner) failed: \(error.localizedDescription)")
+            }
+            self.shapes.didChangeStream(deviceID: id, status: status)
         }
     }
 

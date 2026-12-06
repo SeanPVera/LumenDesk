@@ -27,6 +27,7 @@
 		15959A9E7749C8712B38CEA9 /* memory.c in Sources */ = {isa = PBXBuildFile; fileRef = CA0E57D253C0F874C8A3CA44 /* memory.c */; };
 		16B70E5F5C3814E178519807 /* params.h in CopyFiles */ = {isa = PBXBuildFile; fileRef = C122533DDB53BD96F81D2566 /* params.h */; };
 		185195D8DEB1F0905108FAC6 /* DemoWorkspaceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FE6145D4871B33A5E56E561 /* DemoWorkspaceController.swift */; };
+		1B0A7281766C63B5E5A2F02A /* DebugLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B59090BCA31573C1882800 /* DebugLogView.swift */; };
 		1DEC0A1B90EC714B9A9EF90D /* prefix.h in CopyFiles */ = {isa = PBXBuildFile; fileRef = 29540E5CD0432E7DCF4D368E /* prefix.h */; };
 		1F130DA6BCFBC4EE354B02C9 /* hash_rolling_inc.h in CopyFiles */ = {isa = PBXBuildFile; fileRef = 499B20B93037BBD809F1FF73 /* hash_rolling_inc.h */; };
 		24225CE8243F7290C6F62FDC /* hash_longest_match64_simd_inc.h in CopyFiles */ = {isa = PBXBuildFile; fileRef = BEB9B11DF6D2F292A2B45C08 /* hash_longest_match64_simd_inc.h */; };
@@ -59,6 +60,7 @@
 		4D1564E36CAB8E90776AE4C6 /* NanoleafSceneLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66CCDE166BACA7C66F4EFD40 /* NanoleafSceneLibraryView.swift */; };
 		4D460324A53C8FEFA583DB52 /* LightPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D991B0A141688EE713F22EDD /* LightPageView.swift */; };
 		4DFDF9B9707D42D3CB3199C1 /* LightManager+Nanoleaf.swift in Sources */ = {isa = PBXBuildFile; fileRef = E46375EBFD2CB1BF23401983 /* LightManager+Nanoleaf.swift */; };
+		4EC40CB12E692F4A8831166A /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F602D6457BAF992B8D44A4B2 /* DebugLog.swift */; };
 		4FF3A6D797C48F593725F341 /* constants.h in CopyFiles */ = {isa = PBXBuildFile; fileRef = ACA066A6EC63CB210666CAF3 /* constants.h */; };
 		509A5591727F3DCCE43EDD77 /* NanoleafShapesStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89EB2B85B9849A689648EAB7 /* NanoleafShapesStudioView.swift */; };
 		51A192352EED051E0BDCE8BE /* IlsDPoP.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03CCD3E3A0CC0A687A46DB90 /* IlsDPoP.swift */; };
@@ -132,6 +134,7 @@
 		A6A353778E0C99B8CD376EEC /* NanoleafPanelDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADBBCEC612FAF353A31EEBD0 /* NanoleafPanelDesign.swift */; };
 		A89524FA5164927EC7B502F2 /* encode.c in Sources */ = {isa = PBXBuildFile; fileRef = 1A1D282B4B25773384E1B8DA /* encode.c */; };
 		A9276EFF88319A1BF20F8B88 /* LIFXMatrix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17415E71AFDCD3CAF372FC7A /* LIFXMatrix.swift */; };
+		A971C82D9F6BE144963813A9 /* DebugLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5124CBDB09CAFAE26E73E0C5 /* DebugLogTests.swift */; };
 		A9DE2EA5E71891BBEF15CB77 /* ScheduleEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECC37F705415ED8B55BC448B /* ScheduleEntry.swift */; };
 		AA30F6502B5132143700EACA /* metablock.h in CopyFiles */ = {isa = PBXBuildFile; fileRef = AD13DA3767487C069E6C9066 /* metablock.h */; };
 		AA3440520C75441DE1064E25 /* LumenCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC0F92BF05EA4A8367214C5 /* LumenCommands.swift */; };
@@ -392,6 +395,7 @@
 		4E94DF3F64F8ECDDEC857945 /* prefix.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = prefix.c; sourceTree = "<group>"; };
 		4EF50FD46918ACECC5E41B3F /* cluster.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = cluster.h; sourceTree = "<group>"; };
 		5063851141FA6D6BD889E28B /* compress_fragment_two_pass.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = compress_fragment_two_pass.c; sourceTree = "<group>"; };
+		5124CBDB09CAFAE26E73E0C5 /* DebugLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogTests.swift; sourceTree = "<group>"; };
 		53088B4966A37FEC8E477292 /* compound_dictionary.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = compound_dictionary.h; sourceTree = "<group>"; };
 		54F6EBD01E6046DB9DE78813 /* version.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = version.h; sourceTree = "<group>"; };
 		55CE0DFE08EB5175457DC556 /* ConfirmationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfirmationCoordinator.swift; sourceTree = "<group>"; };
@@ -458,6 +462,7 @@
 		9FE6145D4871B33A5E56E561 /* DemoWorkspaceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoWorkspaceController.swift; sourceTree = "<group>"; };
 		A04B7C1DA65B592089AA54D4 /* UplighterSectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UplighterSectionTests.swift; sourceTree = "<group>"; };
 		A16A3EBDB72C90A672265F94 /* NanoleafShapesCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NanoleafShapesCanvas.swift; sourceTree = "<group>"; };
+		A1B59090BCA31573C1882800 /* DebugLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogView.swift; sourceTree = "<group>"; };
 		A1BF7E455740C5DE0C059E4C /* NanoleafShapesClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NanoleafShapesClientTests.swift; sourceTree = "<group>"; };
 		A247614CEF041A63809CA346 /* PolarScreens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolarScreens.swift; sourceTree = "<group>"; };
 		A5270671ADC69D11718BCBD7 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -528,6 +533,7 @@
 		F362620318B20405A4230B92 /* metablock.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = metablock.c; sourceTree = "<group>"; };
 		F4FA41B9EA53E79A3FE52969 /* RoomPlanningTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomPlanningTests.swift; sourceTree = "<group>"; };
 		F5AAD60AFEFC51B7590E1586 /* state.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = state.c; sourceTree = "<group>"; };
+		F602D6457BAF992B8D44A4B2 /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
 		F809C53DBE0794A338AA8011 /* compress_fragment_two_pass.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = compress_fragment_two_pass.h; sourceTree = "<group>"; };
 		F881B93DCE1B6994DE817876 /* hash_longest_match_simd_inc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = hash_longest_match_simd_inc.h; sourceTree = "<group>"; };
 		F8D8E1E4C2753248B31E19F7 /* context.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = context.c; sourceTree = "<group>"; };
@@ -596,6 +602,7 @@
 				32259B4E1AF22A121CB66F93 /* BeatTracker.swift */,
 				8CB0C331B17B90579AE5A22E /* CommandCoordinator.swift */,
 				55CE0DFE08EB5175457DC556 /* ConfirmationCoordinator.swift */,
+				F602D6457BAF992B8D44A4B2 /* DebugLog.swift */,
 				9FE6145D4871B33A5E56E561 /* DemoWorkspaceController.swift */,
 				8740301C7A1481BC61D36A15 /* LightManager.swift */,
 				BE0746794C50A3561F766167 /* LightManager+LookDrafts.swift */,
@@ -736,6 +743,7 @@
 		B94A91EDC6108E2E0C840C85 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				A1B59090BCA31573C1882800 /* DebugLogView.swift */,
 				EB3363F9F3EAD628D06B3CC1 /* GoveeSegmentEditorView.swift */,
 				8C34229F4FD7557786C4406F /* LIFXLunaEditorView.swift */,
 				D12FF00FA4592F62FA16D25B /* LookComposerView.swift */,
@@ -906,6 +914,7 @@
 				D7BAA996D9EAD79C609C19EF /* BrotliBridge.h */,
 				CF2D694630A6D1E8D020A508 /* CommandCoordinatorTests.swift */,
 				4B245C1EE0A8EE891427D6F0 /* ConfirmationCoordinatorTests.swift */,
+				5124CBDB09CAFAE26E73E0C5 /* DebugLogTests.swift */,
 				38092019A8838CE51C210B2D /* DemoWorkspaceControllerTests.swift */,
 				94F40232CD1D3BBAD21A48B5 /* DomainTests.swift */,
 				B45F4D6AAA74FB5546099B04 /* ExternalChangeTests.swift */,
@@ -1060,6 +1069,8 @@
 				DD031C13670AAFA6E2A4CDC2 /* BeatTracker.swift in Sources */,
 				CEDD60F987B88C077AF32792 /* CommandCoordinator.swift in Sources */,
 				0038FBFE720CECE859550F76 /* ConfirmationCoordinator.swift in Sources */,
+				4EC40CB12E692F4A8831166A /* DebugLog.swift in Sources */,
+				1B0A7281766C63B5E5A2F02A /* DebugLogView.swift in Sources */,
 				185195D8DEB1F0905108FAC6 /* DemoWorkspaceController.swift in Sources */,
 				F568E026CD0F823CEA251741 /* DesignControls.swift in Sources */,
 				04C2407BA291F244E70457D5 /* ExternalChange.swift in Sources */,
@@ -1186,6 +1197,7 @@
 				7978D9599FFAEF43328C3505 /* BeatTrackerTests.swift in Sources */,
 				374042B10EDE3274F8F4100C /* CommandCoordinatorTests.swift in Sources */,
 				DEE995F0224B16B1CD049E28 /* ConfirmationCoordinatorTests.swift in Sources */,
+				A971C82D9F6BE144963813A9 /* DebugLogTests.swift in Sources */,
 				A3AF40B15DFC0AF7AE8BB991 /* DemoWorkspaceControllerTests.swift in Sources */,
 				3C68F3F9E74AD9EEB70ACBDB /* DomainTests.swift in Sources */,
 				DCD76F5F0E3C0D5BCA2F729E /* ExternalChangeTests.swift in Sources */,

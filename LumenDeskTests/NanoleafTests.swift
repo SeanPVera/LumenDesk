@@ -144,7 +144,7 @@ final class NanoleafTests: XCTestCase {
         XCTAssertEqual(client.family("SHAPES123"), .lightPanels)
     }
 
-    func testEssentialsBulbDecodeToleratesSubsetReadingWhilePanelsStayStrict() throws {
+    func testEssentialsBulbDecodeToleratesOmissionsWithoutInventingState() throws {
         // A single-emitter bulb in a colour mode: no `effects` block, and a
         // `ct` of 0. The strict panel decode rejects this exact shape, which is
         // the "unreadable response" a bulb hit before it got its own path.
@@ -152,44 +152,74 @@ final class NanoleafTests: XCTestCase {
         let info = try NanoleafInfo.read(bulb)
         XCTAssertEqual(info.family, .essentials)
         XCTAssertEqual(info.serialNo, "BULB123")
+        XCTAssertTrue(info.state.on.value, "the reported power state must survive, not be invented")
         XCTAssertEqual(info.effects.effectsList, [], "a bulb reporting no effect list must decode, not throw")
         XCTAssertEqual(info.state.brightness.value, 55)
         XCTAssertEqual(info.state.hue.value, 210)
         XCTAssertEqual(info.state.ct.value, 2700, "a colour-mode bulb's ct of 0 falls back to a safe neutral white")
         XCTAssertEqual(info.appearance, .init(colorMode: "hs"))
 
-        // The same reading through the strict path (a direct decode, and the
-        // panel route of read) must still fail: the tolerance is the bulb's,
-        // not a global loosening that would hide a malformed panel reading.
+        // Plain NL75K1 (no packaging suffix) is still an Essentials bulb.
+        let plain = Data(#"{"name":"Lamp","serialNo":"B3","model":"NL75K1","state":{"on":{"value":true},"brightness":{"value":40},"hue":{"value":0},"sat":{"value":0},"colorMode":"ct","ct":{"value":4000}}}"#.utf8)
+        XCTAssertEqual(try NanoleafInfo.read(plain).family, .essentials)
+        XCTAssertEqual(try NanoleafInfo.read(plain).state.ct.value, 4000)
+
+        // A bulb that omits its name still pairs, under a sensible default
+        // label, rather than failing as unreadable.
+        let noName = Data(#"{"serialNo":"B4","model":"NL75K1","state":{"on":{"value":false},"brightness":{"value":10},"hue":{"value":0},"sat":{"value":0},"colorMode":"ct"}}"#.utf8)
+        XCTAssertEqual(try NanoleafInfo.read(noName).name, "Nanoleaf Essentials")
+
+        // Out-of-range channels clamp rather than reject; missing ct defaults.
+        let outOfRange = Data(#"{"name":"Lamp","serialNo":"B5","model":"NL75","state":{"on":{"value":true},"brightness":{"value":250},"hue":{"value":500},"sat":{"value":-3},"colorMode":"ct"}}"#.utf8)
+        let clamped = try NanoleafInfo.read(outOfRange)
+        XCTAssertEqual(clamped.state.brightness.value, 100)
+        XCTAssertEqual(clamped.state.hue.value, 360)
+        XCTAssertEqual(clamped.state.sat.value, 0)
+        XCTAssertEqual(clamped.state.ct.value, 2700)
+
+        // But a reading with no power, or no state at all, is genuinely
+        // unreadable: inventing those would misrepresent the bulb, so the bulb
+        // path throws exactly as the panel path does.
+        let noPower = Data(#"{"name":"Lamp","serialNo":"B6","model":"NL75K1","state":{"brightness":{"value":40},"hue":{"value":0},"sat":{"value":0},"colorMode":"ct"}}"#.utf8)
+        XCTAssertThrowsError(try NanoleafInfo.read(noPower), "a bulb that reports no power state is unreadable")
+        let noState = Data(#"{"name":"Lamp","serialNo":"B7","model":"NL75K1"}"#.utf8)
+        XCTAssertThrowsError(try NanoleafInfo.read(noState), "a bulb that reports no state is unreadable")
+
+        // The tolerance is the bulb's alone: the same omissions through the
+        // strict path (a direct decode, and the panel route of read) still
+        // fail, so a malformed panel reading is never hidden.
         XCTAssertThrowsError(try JSONDecoder().decode(NanoleafInfo.self, from: bulb))
         let panel = Data(#"{"name":"Hall","serialNo":"S","model":"NL42","state":{"on":{"value":true},"brightness":{"value":55},"hue":{"value":210},"sat":{"value":90},"ct":{"value":0},"colorMode":"hs"}}"#.utf8)
         XCTAssertThrowsError(try NanoleafInfo.read(panel), "a Shapes reading with no effects and ct 0 is still unreadable")
 
-        // Even a sparser bulb reading (missing ct, out-of-range brightness,
-        // no hue/sat) pairs: every channel clamps or defaults.
-        let sparse = Data(#"{"name":"Lamp","serialNo":"B2","model":"NL75","state":{"on":{"value":false},"brightness":{"value":250},"colorMode":"ct"}}"#.utf8)
-        let sparseInfo = try NanoleafInfo.read(sparse)
-        XCTAssertEqual(sparseInfo.state.brightness.value, 100)
-        XCTAssertEqual(sparseInfo.state.hue.value, 0)
-        XCTAssertEqual(sparseInfo.state.ct.value, 2700)
-        XCTAssertEqual(sparseInfo.appearance.colorMode, "ct")
+        // The decode diagnostic names the failing field, never the URL or body.
+        do {
+            _ = try NanoleafInfo.read(noPower)
+            XCTFail("expected an unreadable reading")
+        } catch {
+            XCTAssertEqual(NanoleafClient.decodeDiagnostic(error), "missing field state.on")
+        }
     }
 
     @MainActor
-    func testEssentialsBulbPairsAndListsNoWallEffects() async throws {
+    func testEssentialsBulbReportedStateReachesTheApp() async throws {
         let fixture = NanoleafFixture()
         fixture.essentials = true
-        fixture.model = "NL75K1E100"
-        let store = MemoryNanoleafCredentials()
-        let client = makeClient(fixture, store: store)
-        var published: NanoleafInfo?
-        client.onUpdate = { _, info in published = info }
-        try await client.pair(endpoint: fixture.endpoint, serviceID: "bonjour-id")
-        XCTAssertEqual(store.pairings.first?.serial, "BULB123")
-        XCTAssertEqual(client.family("BULB123"), .essentials)
-        XCTAssertEqual(published?.effects.effectsList, [])
+        fixture.model = "NL75K1"
+        let client = makeClient(fixture)
+        let manager = makeManager(client)
+        try await manager.pairNanoleaf(host: fixture.endpoint.host)
+        let device = try XCTUnwrap(manager.devices.first)
+        XCTAssertEqual(device.id, "nanoleaf:BULB123")
+        XCTAssertEqual(device.nanoleafFamily, .essentials)
+        XCTAssertTrue(device.isOn, "a lit bulb must reach the app as on, not invented off")
+        XCTAssertEqual(device.brightness, 0.66, accuracy: 0.01)
+        XCTAssertEqual(device.nanoleafEffects, [], "a bulb lists no wall effects")
+        XCTAssertEqual(device.nanoleafAppearance?.colorMode, "hs")
+        XCTAssertFalse(manager.isWhiteMode(device.id), "an hs-mode bulb is not in white mode")
         XCTAssertNil(NanoleafProductFamily.essentials.streamProtocol,
                      "a bulb must never open a panel external-control stream")
+        client.pause()
     }
 
     @MainActor
@@ -507,8 +537,11 @@ private final class NanoleafFixture {
 
     private func data() throws -> Data {
         if essentials {
-            var bulbState = state
-            bulbState["ct"] = ["value": 0]
+            // A lit single-emitter bulb: every required channel present, but no
+            // `ct` and no `effects` block — the omissions the bulb path must
+            // tolerate without inventing power or colour.
+            let bulbState: [String: Any] = ["on": ["value": true], "brightness": ["value": 66],
+                                            "hue": ["value": 120], "sat": ["value": 100], "colorMode": "hs"]
             return try JSONSerialization.data(withJSONObject: ["name": "Lamp", "serialNo": "BULB123",
                                                                "model": model, "state": bulbState])
         }

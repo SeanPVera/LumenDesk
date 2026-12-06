@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import os
 
 /// Nanoleaf puts its credential in the URL path. Never follow redirects or
 /// surface raw networking errors (which can include that URL) to the user.
@@ -799,13 +800,45 @@ final class NanoleafClient: NSObject {
 
     // MARK: HTTP
 
+    private static let decodeLog = Logger(subsystem: "com.lumendesk.nanoleaf", category: "decode")
+
+    /// A short, credential-free description of a decode failure: the field the
+    /// controller's reading was missing or wrong, never its URL or body (the
+    /// token rides in the URL path, and the body carries device state). The
+    /// `DecodingError` names only the coding path and a framework description,
+    /// so this stays safe to log at `.public`.
+    nonisolated static func decodeDiagnostic(_ error: Error) -> String {
+        guard let decoding = error as? DecodingError else { return "response was not valid JSON" }
+        func field(_ path: [CodingKey], _ extra: CodingKey? = nil) -> String {
+            let parts = (path + (extra.map { [$0] } ?? [])).map(\.stringValue).filter { !$0.isEmpty }
+            return parts.isEmpty ? "<root>" : parts.joined(separator: ".")
+        }
+        switch decoding {
+        case .keyNotFound(let key, let context):
+            return "missing field \(field(context.codingPath, key))"
+        case .typeMismatch(_, let context), .valueNotFound(_, let context):
+            return "bad field \(field(context.codingPath)): \(context.debugDescription)"
+        case .dataCorrupted(let context):
+            return "bad field \(field(context.codingPath)): \(context.debugDescription)"
+        @unknown default:
+            return "unreadable reading"
+        }
+    }
+
     private func readInfo(endpoint: NanoleafEndpoint, token: String) async throws -> NanoleafInfo {
         let data = try await request(endpoint: endpoint, path: "/api/v1/\(token)", method: "GET")
         // A single-emitter Essentials bulb reports a subset of the panel state;
         // `NanoleafInfo.read` picks the tolerant bulb decode from the reported
         // model so pairing a bulb no longer fails as an unreadable response,
         // while panels keep the strict decode that rejects a malformed reading.
-        guard var info = try? NanoleafInfo.read(data) else {
+        // On failure, log which field the decode rejected — never the URL or
+        // body, which carry the credential — so a controller that still fails
+        // is diagnosable instead of a bare "unreadable response".
+        var info: NanoleafInfo
+        do {
+            info = try NanoleafInfo.read(data)
+        } catch {
+            Self.decodeLog.error("Nanoleaf reading was unreadable: \(Self.decodeDiagnostic(error), privacy: .public)")
             throw NanoleafError.invalidResponse
         }
         info.topology = NanoleafTopologyParser.parse(data)

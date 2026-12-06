@@ -164,42 +164,40 @@ struct NanoleafInfo: Decodable {
 
         private enum CodingKeys: String, CodingKey { case on, brightness, hue, sat, ct, colorMode }
 
-        /// Builds a neutral state, used as the fallback for a single-emitter
-        /// reading that omits the `state` block entirely.
-        init(on: Bool, brightness: Int, hue: Int, sat: Int, ct: Int, colorMode: String) {
-            self.on = Value(value: on)
-            self.brightness = Value(value: brightness)
-            self.hue = Value(value: hue)
-            self.sat = Value(value: sat)
-            self.ct = Value(value: ct)
-            self.colorMode = colorMode
-        }
-
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            // Power, brightness, colour and mode are required for every Nanoleaf
+            // product. A reading that omits one is genuinely unreadable, and
+            // inventing a value — an "off" bulb that is really lit, say — would
+            // misrepresent the fixture, so nothing here defaults a channel the
+            // device left out. A single-emitter bulb differs from a panel only
+            // in its ranges and in the colour temperature it reports, so it
+            // alone clamps an out-of-range channel instead of rejecting the
+            // reading, and tolerates a colour temperature it does not report in
+            // a colour mode.
+            on = try container.decode(Value<Bool>.self, forKey: .on)
+            let rawBrightness = try container.decode(Value<Int>.self, forKey: .brightness)
+            let rawHue = try container.decode(Value<Int>.self, forKey: .hue)
+            let rawSat = try container.decode(Value<Int>.self, forKey: .sat)
+            colorMode = try container.decode(String.self, forKey: .colorMode)
+
             if decoder.userInfo[.nanoleafSingleEmitter] as? Bool == true {
-                // A single-emitter bulb reports a subset of the panel state in
-                // its own ranges. Clamp and default each channel rather than
-                // reject the whole reading, so pairing a bulb never fails on a
-                // missing or out-of-range field the way a panel decode would.
-                // A bulb in a colour mode reports no meaningful ct (often 0);
-                // fall back to a safe neutral white so downstream kelvin reads
-                // stay in range.
-                on = (try? container.decode(Value<Bool>.self, forKey: .on)) ?? Value(value: false)
-                brightness = Value(value: Self.clamp((try? container.decode(Value<Int>.self, forKey: .brightness))?.value ?? 100, 0...100))
-                hue = Value(value: Self.clamp((try? container.decode(Value<Int>.self, forKey: .hue))?.value ?? 0, 0...360))
-                sat = Value(value: Self.clamp((try? container.decode(Value<Int>.self, forKey: .sat))?.value ?? 0, 0...100))
+                brightness = Value(value: Self.clamp(rawBrightness.value, 0...100))
+                hue = Value(value: Self.clamp(rawHue.value, 0...360))
+                sat = Value(value: Self.clamp(rawSat.value, 0...100))
+                // In a colour mode a bulb is expected to report no usable colour
+                // temperature (observed as 0 on the hardware this path was
+                // written for); fall back to a neutral white, which only takes
+                // effect in white mode and keeps downstream kelvin reads in
+                // range. A reported value is clamped to the shared bounds.
                 let reportedCT = (try? container.decode(Value<Int>.self, forKey: .ct))?.value ?? 0
                 ct = Value(value: reportedCT == 0 ? 2700 : Self.clamp(reportedCT, 1200...6500))
-                colorMode = (try? container.decode(String.self, forKey: .colorMode)) ?? "hs"
                 return
             }
-            on = try container.decode(Value<Bool>.self, forKey: .on)
-            brightness = try container.decode(Value<Int>.self, forKey: .brightness)
-            hue = try container.decode(Value<Int>.self, forKey: .hue)
-            sat = try container.decode(Value<Int>.self, forKey: .sat)
+            brightness = rawBrightness
+            hue = rawHue
+            sat = rawSat
             ct = try container.decode(Value<Int>.self, forKey: .ct)
-            colorMode = try container.decode(String.self, forKey: .colorMode)
             guard (0...100).contains(brightness.value), (0...360).contains(hue.value),
                   (0...100).contains(sat.value), (1200...6500).contains(ct.value) else {
                 throw DecodingError.dataCorruptedError(forKey: .brightness, in: container,
@@ -235,18 +233,26 @@ struct NanoleafInfo: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        name = try container.decode(String.self, forKey: .name)
         serialNo = try container.decode(String.self, forKey: .serialNo)
         model = try container.decode(String.self, forKey: .model)
         if decoder.userInfo[.nanoleafSingleEmitter] as? Bool == true {
-            // A bulb has no panels and may report no effect list; never let a
-            // missing or malformed block fail the reading. State channels are
-            // themselves clamped in State's single-emitter decode above.
-            state = (try? container.decode(State.self, forKey: .state))
-                ?? State(on: false, brightness: 100, hue: 0, sat: 0, ct: 2700, colorMode: "hs")
+            // The name is only a label, so a bulb that omits it still pairs
+            // under a sensible default rather than failing as unreadable. The
+            // state block itself stays required: a reading with no state is
+            // genuinely unreadable, and defaulting it would misrepresent the
+            // bulb. A bulb need not expose the panel effect list, so an absent
+            // block decodes to an empty list, not a failure.
+            if let reported = (try? container.decode(String.self, forKey: .name))?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !reported.isEmpty {
+                name = reported
+            } else {
+                name = "Nanoleaf Essentials"
+            }
+            state = try container.decode(State.self, forKey: .state)
             effects = (try? container.decode(Effects.self, forKey: .effects))
                 ?? Effects(select: "*Solid*", effectsList: [])
         } else {
+            name = try container.decode(String.self, forKey: .name)
             state = try container.decode(State.self, forKey: .state)
             effects = try container.decode(Effects.self, forKey: .effects)
         }

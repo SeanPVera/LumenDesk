@@ -233,27 +233,52 @@ struct DebugLogSettingsPage: View {
         }
         #else
         // A file, not a string, so the sheet offers Save to Files, Mail and
-        // AirDrop with a named attachment.
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        // AirDrop with a named attachment. It names lights and LAN addresses,
+        // so it lives in its own folder and is deleted when the sheet closes.
+        let folder = Self.exportFolder
+        let url = folder.appendingPathComponent(name)
         do {
+            // Also clears a file left by an export the app was killed during.
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try text.write(to: url, atomically: true, encoding: .utf8)
         } catch {
+            Self.removeExport()
             manager.publishError("Debug log export failed \u{2014} \(error.localizedDescription)")
             return
         }
-        presentShareSheet(for: url)
+        guard presentShareSheet(for: url) else {
+            Self.removeExport()
+            manager.publishError("Debug log export failed \u{2014} the share sheet could not be shown. Use Copy All instead.")
+            return
+        }
         #endif
     }
 
     #if !os(macOS)
-    private func presentShareSheet(for url: URL) {
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        guard var presenter = scene?.keyWindow?.rootViewController else { return }
+    /// The only place an export is written on iOS. Nothing else uses it.
+    nonisolated private static var exportFolder: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("DebugLogExport", isDirectory: true)
+    }
+
+    nonisolated private static func removeExport() {
+        try? FileManager.default.removeItem(at: exportFolder)
+    }
+
+    /// False when there is no window to present from, so the caller can say
+    /// so instead of doing nothing.
+    private func presentShareSheet(for url: URL) -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive }
+            ?? scenes.first { $0.activationState == .foregroundInactive }
+            ?? scenes.first
+        guard var presenter = (scene?.keyWindow ?? scene?.windows.first)?.rootViewController else { return false }
         // Settings is itself a sheet; present over whatever is on top.
         while let presented = presenter.presentedViewController { presenter = presented }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        // Runs once the sheet closes, whether it shared, saved or was
+        // cancelled; a destination has its own copy by then.
+        sheet.completionWithItemsHandler = { _, _, _, _ in Self.removeExport() }
         if let popover = sheet.popoverPresentationController {
             // iPad shows the sheet as a popover, which needs an anchor.
             popover.sourceView = presenter.view
@@ -262,6 +287,7 @@ struct DebugLogSettingsPage: View {
             popover.permittedArrowDirections = []
         }
         presenter.present(sheet, animated: true)
+        return true
     }
     #endif
 

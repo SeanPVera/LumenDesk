@@ -104,7 +104,8 @@ stopped answering or back online, commands no reading confirmed, send
 failures (including Govee status polls that never raise an alert), Nanoleaf
 request and live-stream failures, outside changes, Looks and themes applied,
 Sample Room sessions, and every alert the app showed. A save that fails is
-logged here too, where before it vanished silently.
+logged here too, where before it vanished silently: once, however many edits
+it fails on, and again when saving works.
 
 - Filter by level (Everything, Info and up, Warnings and errors, Errors only),
   by area (Discovery, LIFX, Govee, Nanoleaf, Commands, and so on), or by text.

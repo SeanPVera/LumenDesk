@@ -37,7 +37,11 @@ final class GoveeClient {
     /// rescan does not re-join and collect `EADDRINUSE` for each one.
     private var joinedInterfaces: Set<UInt32> = []
 
-    init() throws {
+    /// Written from the socket queue; thread-safe.
+    private let debugLog: DebugLog
+
+    init(debugLog: DebugLog = .shared) throws {
+        self.debugLog = debugLog
         socket = try UDPSocket(boundPort: GoveeProtocol.responsePort, queue: queue)
         do {
             // A baseline join on the default multicast interface. `discover`
@@ -48,8 +52,8 @@ final class GoveeClient {
         } catch {
             // iOS denies multicast membership without the restricted
             // entitlement; discovery still works via the unicast sweep below.
-            DebugLog.shared.record(.warning, .govee,
-                                   "Multicast join failed: \(error). Discovery falls back to the unicast sweep.")
+            debugLog.record(.warning, .govee,
+                            "Multicast join failed: \(error). Discovery falls back to the unicast sweep.")
         }
         socket.onReceive = { [weak self] data, host, _ in
             self?.handle(data: data, from: host)
@@ -332,12 +336,12 @@ final class GoveeClient {
     /// with `EHOSTUNREACH` — "no route to host" — while discovery kept
     /// reporting the light as present. LIFX has always used the source
     /// address; this makes Govee agree.
-    static func commandAddress(source: String, reported: String?) -> String {
+    static func commandAddress(source: String, reported: String?, log: DebugLog = .shared) -> String {
         guard let reported, !reported.isEmpty, reported != source else { return source }
         // Every reply from a moved light says this; the address change
         // itself is logged once, as a discovery change.
-        DebugLog.shared.record(.debug, .govee,
-                               "A light reports address \(reported) but answered from \(source); commands go to \(source)")
+        log.record(.debug, .govee,
+                   "A light reports address \(reported) but answered from \(source); commands go to \(source)")
         return source
     }
 
@@ -358,7 +362,7 @@ final class GoveeClient {
         // Govee occasionally emits truncated/duplicated frames; ignore failures.
         if let scan = GoveeProtocol.decodeScanResponse(data) {
             let id = scan.msg.data.device
-            let address = Self.commandAddress(source: host, reported: scan.msg.data.ip)
+            let address = Self.commandAddress(source: host, reported: scan.msg.data.ip, log: debugLog)
             Self.learnAddress(deviceID: id, address: address,
                               addressesByDevice: &addressByDevice, deviceByAddress: &deviceByAddress)
             // Every valid response is evidence that the device is reachable.

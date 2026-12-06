@@ -82,6 +82,18 @@ final class DebugLogTests: XCTestCase {
         XCTAssertEqual(ids, ids.sorted())
     }
 
+    func testTimestampsFollowTheOrderOfIDsAcrossThreads() {
+        let clock = TickingClock(start)
+        let log = DebugLog(capacity: 5_000, now: clock.next, deliver: { DispatchQueue.main.async(execute: $0) })
+        DispatchQueue.concurrentPerform(iterations: 8) { thread in
+            for index in 0..<250 { log.record(.info, .app, "thread \(thread) line \(index)") }
+        }
+        // Entries are in id order, so their times must be too.
+        let dates = log.entries.map(\.date)
+        XCTAssertEqual(dates.count, 2_000)
+        XCTAssertEqual(dates, dates.sorted(), "a later line never carries an earlier time")
+    }
+
     // MARK: - Change notifications
 
     func testABurstOfLinesNotifiesOnceUntilTheNotificationRuns() {
@@ -217,6 +229,39 @@ final class DebugLogTests: XCTestCase {
     }
 
     @MainActor
+    func testARepeatedSaveFailureIsLoggedOnceUntilItChangesOrRecovers() {
+        let log = makeLog()
+        let persistence = FailingPersistence()
+        persistence.failure = nil
+        let manager = LightManager(defaults: isolatedDefaults(), persistenceStore: persistence, debugLog: log)
+        log.clear()
+
+        persistence.failure = DiskFull()
+        manager.persistApplicationState()
+        manager.persistApplicationState()
+        manager.persistApplicationState()
+        XCTAssertEqual(log.entries.filter { $0.category == .storage }.map(\.message),
+                       ["Could not save rooms, Looks and settings: The disk is full."],
+                       "a disk that stays full is one line, not one per edit")
+
+        persistence.failure = ReadOnlyVolume()
+        manager.persistApplicationState()
+        persistence.failure = nil
+        manager.persistApplicationState()
+        manager.persistApplicationState()
+
+        let storage = log.entries.filter { $0.category == .storage }
+        XCTAssertEqual(storage.map(\.message), [
+            "Could not save rooms, Looks and settings: The disk is full.",
+            "The previous save failure repeated 2 more times",
+            "Could not save rooms, Looks and settings: The volume is read-only.",
+            "Saving works again after 4 failed attempts",
+        ])
+        XCTAssertEqual(storage.map(\.level), [.error, .error, .error, .info])
+        XCTAssertNil(manager.persistenceFailureStreak)
+    }
+
+    @MainActor
     func testDiscoveryProbesAreSummarisedPerVendor() {
         let log = makeLog()
         let manager = makeManager(log: log)
@@ -240,22 +285,31 @@ final class DebugLogTests: XCTestCase {
         XCTAssertEqual(entries[2].message, "LIFX discovery reported no probes for this scan")
     }
 
+    func testDetailedLoggingStartsFromTheSavedPreference() {
+        let defaults = isolatedDefaults()
+        defaults.set(true, forKey: DebugLog.verbosePreferenceKey)
+
+        XCTAssertTrue(DebugLog(preferences: defaults).isVerbose)
+        XCTAssertFalse(DebugLog(preferences: isolatedDefaults()).isVerbose)
+        XCTAssertFalse(DebugLog().isVerbose)
+    }
+
     @MainActor
-    func testDetailedLoggingFollowsTheSavedPreference() {
+    func testALightManagerLeavesTheLogsVerbosityAlone() {
         let defaults = isolatedDefaults()
         defaults.set(true, forKey: DebugLog.verbosePreferenceKey)
         let log = makeLog()
 
         _ = LightManager(defaults: defaults, persistenceStore: temporaryPersistenceStore(), debugLog: log)
 
-        XCTAssertTrue(log.isVerbose)
+        XCTAssertFalse(log.isVerbose, "a manager's defaults must not flip a log it was handed, the shared one included")
     }
 
     @MainActor
     func testADiscoveryReplyIsADetailLineAndANewLightIsNoted() async {
         let log = makeLog()
         let manager = makeManager(log: log)
-        // After the manager: it loads the saved preference, which is off.
+        // Detail lines are kept only when asked for.
         log.isVerbose = true
 
         manager.lifxDiscovered(macHex: "AABBCCDDEEFF", address: "192.168.1.25")
@@ -295,6 +349,19 @@ final class DebugLogTests: XCTestCase {
     }
 }
 
+/// Each reading is a millisecond after the last, from any thread.
+private final class TickingClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+    init(_ start: Date) { current = start }
+
+    func next() -> Date {
+        lock.lock(); defer { lock.unlock() }
+        current = current.addingTimeInterval(0.001)
+        return current
+    }
+}
+
 private final class TestClock {
     var now: Date
     init(_ now: Date) { self.now = now }
@@ -304,9 +371,18 @@ private struct DiskFull: LocalizedError {
     var errorDescription: String? { "The disk is full." }
 }
 
+private struct ReadOnlyVolume: LocalizedError {
+    var errorDescription: String? { "The volume is read-only." }
+}
+
 private final class FailingPersistence: ApplicationPersistence {
+    /// Thrown by every save; nil lets saves succeed.
+    var failure: Error? = DiskFull()
+
     func load() -> PersistedApplicationState { PersistedApplicationState() }
-    func save(_ state: PersistedApplicationState) throws { throw DiskFull() }
+    func save(_ state: PersistedApplicationState) throws {
+        if let failure { throw failure }
+    }
     func exportConfiguration(from state: PersistedApplicationState) throws -> Data { try JSONEncoder().encode(state) }
     func importingConfiguration(from data: Data, into currentState: PersistedApplicationState) throws -> PersistedApplicationState {
         try JSONDecoder().decode(PersistedApplicationState.self, from: data)

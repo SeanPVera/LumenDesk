@@ -102,7 +102,10 @@ struct DebugLogFilter: Equatable {
 /// to the unified system log with the default (private) redaction, so names
 /// and addresses read in full only under a debugger.
 final class DebugLog: ObservableObject, @unchecked Sendable {
-    static let shared = DebugLog(mirrorsToSystemLog: true)
+    /// The app's log. It reads the Settings switch from the standard
+    /// defaults, the store that switch's `@AppStorage` writes, so no other
+    /// owner (a `LightManager` with test defaults, say) sets its verbosity.
+    static let shared = DebugLog(mirrorsToSystemLog: true, preferences: .standard)
     static let defaultCapacity = 2_000
     /// `UserDefaults` key for the "detailed logging" switch in Settings.
     static let verbosePreferenceKey = "LumenDesk.debugLog.verbose.v1"
@@ -120,11 +123,15 @@ final class DebugLog: ObservableObject, @unchecked Sendable {
     private var dropped = 0
     private var notificationPending = false
 
-    /// - Parameter deliver: runs change notifications; the main queue by
-    ///   default, because SwiftUI must hear `objectWillChange` there. Tests
-    ///   pass a synchronous closure.
+    /// - Parameters:
+    ///   - preferences: where to read the saved "detailed logging" switch;
+    ///     `nil` starts with it off.
+    ///   - deliver: runs change notifications; the main queue by default,
+    ///     because SwiftUI must hear `objectWillChange` there. Tests pass a
+    ///     synchronous closure.
     init(capacity: Int = DebugLog.defaultCapacity,
          mirrorsToSystemLog: Bool = false,
+         preferences: UserDefaults? = nil,
          now: @escaping () -> Date = Date.init,
          deliver: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
         self.capacity = max(1, capacity)
@@ -132,6 +139,7 @@ final class DebugLog: ObservableObject, @unchecked Sendable {
         self.now = now
         self.deliver = deliver
         self.sessionStart = now()
+        self.verbose = preferences?.bool(forKey: DebugLog.verbosePreferenceKey) ?? false
     }
 
     /// Whether `.debug` lines are kept. Off by default: they cover routine
@@ -167,9 +175,10 @@ final class DebugLog: ObservableObject, @unchecked Sendable {
         if level == .debug && !isVerbose { return }
         // Built outside the lock: the message may read state that logs.
         let text = message()
-        let date = now()
         lock.lock()
-        let entry = DebugLogEntry(id: nextID, date: date, level: level, category: category, message: text)
+        // The time is read under the lock with the id, so ids and timestamps
+        // can never disagree about which of two threads came first.
+        let entry = DebugLogEntry(id: nextID, date: now(), level: level, category: category, message: text)
         nextID += 1
         if storage.count >= capacity {
             // Trim in chunks so a full log is not shifted on every line.
@@ -265,11 +274,19 @@ final class DebugLog: ObservableObject, @unchecked Sendable {
         }
     }
 
+    #if canImport(os)
+    /// One per area, made once: `record` runs on socket queues as well.
+    private static let systemLoggers: [DebugLogEntry.Category: Logger] = {
+        let subsystem = Bundle.main.bundleIdentifier ?? "LumenDesk"
+        return Dictionary(uniqueKeysWithValues: DebugLogEntry.Category.allCases.map {
+            ($0, Logger(subsystem: subsystem, category: $0.rawValue))
+        })
+    }()
+    #endif
+
     private func mirror(_ entry: DebugLogEntry) {
         #if canImport(os)
-        guard mirrorsToSystemLog else { return }
-        let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "LumenDesk",
-                            category: entry.category.rawValue)
+        guard mirrorsToSystemLog, let logger = DebugLog.systemLoggers[entry.category] else { return }
         switch entry.level {
         case .debug: logger.debug("\(entry.message)")
         case .info: logger.info("\(entry.message)")

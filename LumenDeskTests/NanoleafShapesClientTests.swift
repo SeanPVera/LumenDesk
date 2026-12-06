@@ -279,6 +279,50 @@ final class NanoleafShapesClientTests: XCTestCase {
         XCTAssertEqual(failures.last?.0, .streamActivation)
     }
 
+    func testAnUnreadableReadingIsLoggedOncePerControllerUntilAReadWorks() async throws {
+        let log = DebugLog(capacity: 100, deliver: { _ in })
+        FakeShapesURLProtocol.controller = controller
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeShapesURLProtocol.self]
+        let logged = NanoleafClient(credentials: InMemoryShapesCredentials(), session: URLSession(configuration: configuration),
+                                    listensForEvents: false, datagrams: datagrams,
+                                    resolver: FixedResolver(address: "192.0.2.44"), debugLog: log)
+        defer { logged.pause() }
+        var failed = 0
+        var updated = 0
+        logged.onOperationFailure = { _, _, _ in failed += 1 }
+        logged.onUpdate = { _, _ in updated += 1 }
+        try await logged.pair(endpoint: controller.endpoint)
+        // Let pairing's own reads finish, so every failure below is a refresh.
+        await waitUntil { !logged.hasWork(self.serial) }
+        let host = controller.endpoint.host
+        let unreadableLines = { log.entries.filter { $0.message.hasPrefix("Nanoleaf reading from \(host) was unreadable") } }
+
+        controller.unreadableInfo = true
+        for _ in 1...3 {
+            let seen = failed
+            logged.refresh(serial)
+            await waitUntil { failed > seen }
+        }
+        XCTAssertEqual(unreadableLines().count, 1, "a controller that stays unreadable is one line, not one per refresh")
+        XCTAssertEqual(unreadableLines().first?.message, "Nanoleaf reading from \(host) was unreadable: missing field state")
+        XCTAssertEqual(unreadableLines().first?.level, .warning)
+
+        controller.unreadableInfo = false
+        let before = updated
+        logged.refresh(serial)
+        await waitUntil { updated > before }
+        XCTAssertTrue(log.entries.contains { $0.message == "Nanoleaf reading from \(host) is readable again" })
+
+        controller.unreadableInfo = true
+        let seen = failed
+        logged.refresh(serial)
+        await waitUntil { failed > seen }
+        XCTAssertEqual(unreadableLines().count, 2, "after a good read, a failure is news again")
+        let deadline = Date().addingTimeInterval(1)
+        while logged.hasWork(serial), Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
+    }
+
     func testStreamingWithoutAnIPv4AddressFailsHonestly() async throws {
         FakeShapesURLProtocol.controller = controller
         let configuration = URLSessionConfiguration.ephemeral
@@ -487,6 +531,7 @@ final class FakeShapesController {
     private var _delay: TimeInterval = 0
     private var _corruptLayout = false
     private var _corruptStored = false
+    private var _unreadableInfo = false
     private var _model = "NL42"
     private var _v1Port: Int? = 61234
 
@@ -511,6 +556,11 @@ final class FakeShapesController {
     var corruptStoredAnimData: Bool {
         get { locked { _corruptStored } }
         set { locked { _corruptStored = newValue } }
+    }
+    /// The info reading leaves out `state`, so it fails to decode at all.
+    var unreadableInfo: Bool {
+        get { locked { _unreadableInfo } }
+        set { locked { _unreadableInfo = newValue } }
     }
     /// "NL22" turns this into an Aurora: Light Panels triangles, no
     /// controller entry, and a v1 activation answered with a port.
@@ -540,6 +590,11 @@ final class FakeShapesController {
     }
 
     private func infoJSON() -> Data {
+        if _unreadableInfo {
+            let partial: [String: Any] = ["name": "Studio Shapes", "serialNo": Self.serial, "model": _model,
+                                          "firmwareVersion": "9.2.0"]
+            return try! JSONSerialization.data(withJSONObject: partial)
+        }
         let x: Any = _corruptLayout ? ("wide" as Any) : (100.5 as Any)
         let shapes: [[String: Any]] = [
             ["panelId": 5120, "x": 0, "y": 0, "o": 0, "shapeType": 7],

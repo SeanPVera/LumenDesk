@@ -122,6 +122,8 @@ final class LightManager: ObservableObject {
     var napTimer: Timer?
     var brightnessTasks: [String: Task<Void, Never>] = [:]
     var deferredPersistenceTask: Task<Void, Never>?
+    /// Set while saves are failing; see `persistApplicationState`.
+    var persistenceFailureStreak: PersistenceFailureStreak?
     var napSnapshotBrightness: [String: Double] = [:]
     var scanGeneration: Int = 0     // incremented each scan; clears isScanning safely
     var hasStarted = false
@@ -281,7 +283,7 @@ final class LightManager: ObservableObject {
         identifyDurationNanoseconds: UInt64 = 2_000_000_000,
         identifySleep: @escaping CommandCoordinator.Sleep = { try await Task.sleep(nanoseconds: $0) }
     ) {
-        let nanoleaf = nanoleafClient ?? NanoleafClient()
+        let nanoleaf = nanoleafClient ?? NanoleafClient(debugLog: debugLog)
         self.nanoleaf = nanoleaf
         self.shapes = NanoleafShapesController(client: nanoleaf)
         self.demoWorkspaceController = demoWorkspaceController ?? DemoWorkspaceController()
@@ -290,7 +292,6 @@ final class LightManager: ObservableObject {
         self.persistenceStore = persistenceStore ?? PersistenceStore.live(legacyDefaults: defaults)
         self.commandCoordinator = commandCoordinator ?? CommandCoordinator()
         self.debugLog = debugLog
-        debugLog.isVerbose = defaults.bool(forKey: DebugLog.verbosePreferenceKey)
         self.changeClock = changeClock
         self.identifyDurationNanoseconds = identifyDurationNanoseconds
         self.identifySleep = identifySleep
@@ -364,7 +365,7 @@ final class LightManager: ObservableObject {
             trace(.error, .lifx, "Could not start LIFX networking: \(error)")
         }
         do {
-            let gv = try GoveeClient()
+            let gv = try GoveeClient(debugLog: debugLog)
             gv.delegate = self
             self.govee = gv
         } catch {

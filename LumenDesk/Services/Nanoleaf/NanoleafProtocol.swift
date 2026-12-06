@@ -1,5 +1,14 @@
 import Foundation
 
+extension CodingUserInfoKey {
+    /// Set on the decoder when the reading is known to come from a
+    /// single-emitter Essentials bulb. A bulb reports a subset of the panel
+    /// controller's state in its own ranges, so its decode clamps and defaults
+    /// where the strict panel decode rejects. Absent (the default) keeps the
+    /// strict panel validation that catches a genuinely malformed reading.
+    static let nanoleafSingleEmitter = CodingUserInfoKey(rawValue: "lumendesk.nanoleaf.singleEmitter")!
+}
+
 struct NanoleafEndpoint: Codable, Equatable {
     let host: String
     let port: Int
@@ -157,17 +166,47 @@ struct NanoleafInfo: Decodable {
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            // Power, brightness, colour and mode are required for every Nanoleaf
+            // product. A reading that omits one is genuinely unreadable, and
+            // inventing a value — an "off" bulb that is really lit, say — would
+            // misrepresent the fixture, so nothing here defaults a channel the
+            // device left out. A single-emitter bulb differs from a panel only
+            // in its ranges and in the colour temperature it reports, so it
+            // alone clamps an out-of-range channel instead of rejecting the
+            // reading, and tolerates a colour temperature it does not report in
+            // a colour mode.
             on = try container.decode(Value<Bool>.self, forKey: .on)
-            brightness = try container.decode(Value<Int>.self, forKey: .brightness)
-            hue = try container.decode(Value<Int>.self, forKey: .hue)
-            sat = try container.decode(Value<Int>.self, forKey: .sat)
-            ct = try container.decode(Value<Int>.self, forKey: .ct)
+            let rawBrightness = try container.decode(Value<Int>.self, forKey: .brightness)
+            let rawHue = try container.decode(Value<Int>.self, forKey: .hue)
+            let rawSat = try container.decode(Value<Int>.self, forKey: .sat)
             colorMode = try container.decode(String.self, forKey: .colorMode)
+
+            if decoder.userInfo[.nanoleafSingleEmitter] as? Bool == true {
+                brightness = Value(value: Self.clamp(rawBrightness.value, 0...100))
+                hue = Value(value: Self.clamp(rawHue.value, 0...360))
+                sat = Value(value: Self.clamp(rawSat.value, 0...100))
+                // In a colour mode a bulb is expected to report no usable colour
+                // temperature (observed as 0 on the hardware this path was
+                // written for); fall back to a neutral white, which only takes
+                // effect in white mode and keeps downstream kelvin reads in
+                // range. A reported value is clamped to the shared bounds.
+                let reportedCT = (try? container.decode(Value<Int>.self, forKey: .ct))?.value ?? 0
+                ct = Value(value: reportedCT == 0 ? 2700 : Self.clamp(reportedCT, 1200...6500))
+                return
+            }
+            brightness = rawBrightness
+            hue = rawHue
+            sat = rawSat
+            ct = try container.decode(Value<Int>.self, forKey: .ct)
             guard (0...100).contains(brightness.value), (0...360).contains(hue.value),
                   (0...100).contains(sat.value), (1200...6500).contains(ct.value) else {
                 throw DecodingError.dataCorruptedError(forKey: .brightness, in: container,
                                                       debugDescription: "Invalid Nanoleaf state range")
             }
+        }
+
+        private static func clamp(_ value: Int, _ range: ClosedRange<Int>) -> Int {
+            min(range.upperBound, max(range.lowerBound, value))
         }
     }
     struct Effects: Decodable {
@@ -194,13 +233,49 @@ struct NanoleafInfo: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        name = try container.decode(String.self, forKey: .name)
         serialNo = try container.decode(String.self, forKey: .serialNo)
         model = try container.decode(String.self, forKey: .model)
-        state = try container.decode(State.self, forKey: .state)
-        effects = try container.decode(Effects.self, forKey: .effects)
+        if decoder.userInfo[.nanoleafSingleEmitter] as? Bool == true {
+            // The name is only a label, so a bulb that omits it still pairs
+            // under a sensible default rather than failing as unreadable. The
+            // state block itself stays required: a reading with no state is
+            // genuinely unreadable, and defaulting it would misrepresent the
+            // bulb. A bulb need not expose the panel effect list, so an absent
+            // block decodes to an empty list, not a failure.
+            if let reported = (try? container.decode(String.self, forKey: .name))?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !reported.isEmpty {
+                name = reported
+            } else {
+                name = "Nanoleaf Essentials"
+            }
+            state = try container.decode(State.self, forKey: .state)
+            effects = (try? container.decode(Effects.self, forKey: .effects))
+                ?? Effects(select: "*Solid*", effectsList: [])
+        } else {
+            name = try container.decode(String.self, forKey: .name)
+            state = try container.decode(State.self, forKey: .state)
+            effects = try container.decode(Effects.self, forKey: .effects)
+        }
         firmwareVersion = try? container.decodeIfPresent(String.self, forKey: .firmwareVersion)
         hardwareVersion = try? container.decodeIfPresent(String.self, forKey: .hardwareVersion)
+    }
+
+    /// Minimal header read before the full decode, to learn the product family
+    /// from the reported `model` without the strict panel validation.
+    private struct Identity: Decodable { let model: String }
+
+    /// Decodes a controller reading from the local OpenAPI, choosing the
+    /// decode path from the reported model: an Essentials bulb gets the
+    /// tolerant single-emitter decode, every panel controller keeps the strict
+    /// one. This is the pairing and refresh entry point; a direct
+    /// `JSONDecoder().decode(NanoleafInfo.self, …)` stays strict (no family
+    /// hint), which is what the protocol-level tests rely on.
+    static func read(_ data: Data) throws -> NanoleafInfo {
+        let family = (try? JSONDecoder().decode(Identity.self, from: data))
+            .flatMap { NanoleafProductFamily(model: $0.model) }
+        let decoder = JSONDecoder()
+        decoder.userInfo[.nanoleafSingleEmitter] = (family == .essentials)
+        return try decoder.decode(NanoleafInfo.self, from: data)
     }
 
     var isShapes: Bool { family == .shapes }

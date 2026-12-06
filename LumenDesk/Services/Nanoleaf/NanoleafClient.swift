@@ -838,7 +838,12 @@ final class NanoleafClient: NSObject {
         do {
             info = try NanoleafInfo.read(data)
         } catch {
-            Self.decodeLog.error("Nanoleaf reading was unreadable: \(Self.decodeDiagnostic(error), privacy: .public)")
+            let diagnostic = Self.decodeDiagnostic(error)
+            Self.decodeLog.error("Nanoleaf reading was unreadable: \(diagnostic, privacy: .public)")
+            // Settings › Debug log too, where the person can see which field
+            // failed. Host only: the token is in the path.
+            DebugLog.shared.record(.warning, .nanoleaf,
+                                   "Nanoleaf reading from \(endpoint.host) was unreadable: \(diagnostic)")
             throw NanoleafError.invalidResponse
         }
         info.topology = NanoleafTopologyParser.parse(data)

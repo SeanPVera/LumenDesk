@@ -144,6 +144,54 @@ final class NanoleafTests: XCTestCase {
         XCTAssertEqual(client.family("SHAPES123"), .lightPanels)
     }
 
+    func testEssentialsBulbDecodeToleratesSubsetReadingWhilePanelsStayStrict() throws {
+        // A single-emitter bulb in a colour mode: no `effects` block, and a
+        // `ct` of 0. The strict panel decode rejects this exact shape, which is
+        // the "unreadable response" a bulb hit before it got its own path.
+        let bulb = Data(#"{"name":"Lamp","serialNo":"BULB123","model":"NL75K1E100","state":{"on":{"value":true},"brightness":{"value":55},"hue":{"value":210},"sat":{"value":90},"ct":{"value":0},"colorMode":"hs"}}"#.utf8)
+        let info = try NanoleafInfo.read(bulb)
+        XCTAssertEqual(info.family, .essentials)
+        XCTAssertEqual(info.serialNo, "BULB123")
+        XCTAssertEqual(info.effects.effectsList, [], "a bulb reporting no effect list must decode, not throw")
+        XCTAssertEqual(info.state.brightness.value, 55)
+        XCTAssertEqual(info.state.hue.value, 210)
+        XCTAssertEqual(info.state.ct.value, 2700, "a colour-mode bulb's ct of 0 falls back to a safe neutral white")
+        XCTAssertEqual(info.appearance, .init(colorMode: "hs"))
+
+        // The same reading through the strict path (a direct decode, and the
+        // panel route of read) must still fail: the tolerance is the bulb's,
+        // not a global loosening that would hide a malformed panel reading.
+        XCTAssertThrowsError(try JSONDecoder().decode(NanoleafInfo.self, from: bulb))
+        let panel = Data(#"{"name":"Hall","serialNo":"S","model":"NL42","state":{"on":{"value":true},"brightness":{"value":55},"hue":{"value":210},"sat":{"value":90},"ct":{"value":0},"colorMode":"hs"}}"#.utf8)
+        XCTAssertThrowsError(try NanoleafInfo.read(panel), "a Shapes reading with no effects and ct 0 is still unreadable")
+
+        // Even a sparser bulb reading (missing ct, out-of-range brightness,
+        // no hue/sat) pairs: every channel clamps or defaults.
+        let sparse = Data(#"{"name":"Lamp","serialNo":"B2","model":"NL75","state":{"on":{"value":false},"brightness":{"value":250},"colorMode":"ct"}}"#.utf8)
+        let sparseInfo = try NanoleafInfo.read(sparse)
+        XCTAssertEqual(sparseInfo.state.brightness.value, 100)
+        XCTAssertEqual(sparseInfo.state.hue.value, 0)
+        XCTAssertEqual(sparseInfo.state.ct.value, 2700)
+        XCTAssertEqual(sparseInfo.appearance.colorMode, "ct")
+    }
+
+    @MainActor
+    func testEssentialsBulbPairsAndListsNoWallEffects() async throws {
+        let fixture = NanoleafFixture()
+        fixture.essentials = true
+        fixture.model = "NL75K1E100"
+        let store = MemoryNanoleafCredentials()
+        let client = makeClient(fixture, store: store)
+        var published: NanoleafInfo?
+        client.onUpdate = { _, info in published = info }
+        try await client.pair(endpoint: fixture.endpoint, serviceID: "bonjour-id")
+        XCTAssertEqual(store.pairings.first?.serial, "BULB123")
+        XCTAssertEqual(client.family("BULB123"), .essentials)
+        XCTAssertEqual(published?.effects.effectsList, [])
+        XCTAssertNil(NanoleafProductFamily.essentials.streamProtocol,
+                     "a bulb must never open a panel external-control stream")
+    }
+
     @MainActor
     func testPairingClosedAndWrongModelNeverSave() async throws {
         let fixture = NanoleafFixture()
@@ -443,6 +491,11 @@ private final class NanoleafFixture {
                                        "ct": ["value": 3500], "colorMode": "hs"]
     private var effect = "*Solid*"
     var model = "NL42"
+    /// When set, `data()` emits a single-emitter Essentials bulb reading: its
+    /// own serial, no `effects` block at all, and a `ct` of 0 (what a bulb in
+    /// a colour mode reports). A panel decode rejects this; the bulb path must
+    /// accept it.
+    var essentials = false
     var nextStatus: Int?
     var requests: [URLRequest] { lock.lock(); defer { lock.unlock() }; return recorded }
 
@@ -453,7 +506,13 @@ private final class NanoleafFixture {
     }
 
     private func data() throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["name": "Shapes", "serialNo": "SHAPES123", "model": model,
+        if essentials {
+            var bulbState = state
+            bulbState["ct"] = ["value": 0]
+            return try JSONSerialization.data(withJSONObject: ["name": "Lamp", "serialNo": "BULB123",
+                                                               "model": model, "state": bulbState])
+        }
+        return try JSONSerialization.data(withJSONObject: ["name": "Shapes", "serialNo": "SHAPES123", "model": model,
                                                      "state": state, "effects": ["select": effect, "effectsList": ["Northern Lights", "Forest"]]])
     }
 

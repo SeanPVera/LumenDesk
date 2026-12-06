@@ -801,7 +801,11 @@ final class NanoleafClient: NSObject {
 
     private func readInfo(endpoint: NanoleafEndpoint, token: String) async throws -> NanoleafInfo {
         let data = try await request(endpoint: endpoint, path: "/api/v1/\(token)", method: "GET")
-        guard var info = try? JSONDecoder().decode(NanoleafInfo.self, from: data) else {
+        // A single-emitter Essentials bulb reports a subset of the panel state;
+        // `NanoleafInfo.read` picks the tolerant bulb decode from the reported
+        // model so pairing a bulb no longer fails as an unreadable response,
+        // while panels keep the strict decode that rejects a malformed reading.
+        guard var info = try? NanoleafInfo.read(data) else {
             throw NanoleafError.invalidResponse
         }
         info.topology = NanoleafTopologyParser.parse(data)

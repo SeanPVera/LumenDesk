@@ -30,6 +30,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case backup = "Backup"
     case sampleRoom = "Sample Room"
     case network = "Network"
+    case debugLog = "Debug log"
     var id: String { rawValue }
 
     var symbol: String {
@@ -39,6 +40,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .backup: return "externaldrive"
         case .sampleRoom: return "testtube.2"
         case .network: return "network"
+        case .debugLog: return "ladybug"
         }
     }
 }
@@ -118,11 +120,12 @@ struct RoomCanvasSettingsView: View {
     }
 
     private var pillBar: some View {
-        HStack(spacing: 6) {
-            ForEach(SettingsTab.allCases) { item in
-                Button(item.rawValue) { tab = item }
-                    .buttonStyle(PolarButtonStyle(kind: tab == item ? .prominent : .quiet, compact: true))
-                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+        // Six tabs overflow a phone-width sheet: centred when they fit,
+        // scrolling sideways when they don't.
+        ViewThatFits(in: .horizontal) {
+            pills
+            ScrollView(.horizontal, showsIndicators: false) {
+                pills.padding(.horizontal, 12)
             }
         }
         .frame(maxWidth: .infinity)
@@ -139,6 +142,16 @@ struct RoomCanvasSettingsView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
     }
 
+    private var pills: some View {
+        HStack(spacing: 6) {
+            ForEach(SettingsTab.allCases) { item in
+                Button(item.rawValue) { tab = item }
+                    .buttonStyle(PolarButtonStyle(kind: tab == item ? .prominent : .quiet, compact: true))
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+            }
+        }
+    }
+
     private func page(_ item: SettingsTab) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: PolarSpacing.md) {
@@ -150,6 +163,7 @@ struct RoomCanvasSettingsView: View {
                 case .backup: backupPage
                 case .sampleRoom: sampleRoomPage
                 case .network: networkPage
+                case .debugLog: DebugLogSettingsPage(log: manager.debugLog)
                 }
             }
             .frame(maxWidth: 520, alignment: .leading)

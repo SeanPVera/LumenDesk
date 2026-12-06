@@ -317,7 +317,13 @@ extension LightManager {
         deferredPersistenceTask?.cancel()
         deferredPersistenceTask = nil
         guard demoWorkspaceController.allowsLivePersistence else { return }
-        try? persistenceStore.save(persistedApplicationState())
+        do {
+            try persistenceStore.save(persistedApplicationState())
+        } catch {
+            // Still not surfaced as an alert: saves run on every edit, and a
+            // full disk would raise one per change. The log keeps the cause.
+            trace(.error, .storage, "Could not save rooms, Looks and settings: \(error.localizedDescription)")
+        }
     }
 
     func scheduleDeferredPersistence(delayNanoseconds: UInt64 = 250_000_000) {
@@ -396,6 +402,18 @@ extension LightManager {
     func logActivity(_ kind: ActivityEvent.Kind, title: String, detail: String = "", isFailure: Bool = false) {
         activityEvents.insert(ActivityEvent(kind: kind, title: title, detail: detail, isFailure: isFailure), at: 0)
         if activityEvents.count > 250 { activityEvents.removeLast(activityEvents.count - 250) }
+        trace(isFailure ? .warning : .info, Self.debugCategory(for: kind),
+              detail.isEmpty ? title : "\(title): \(detail)")
+    }
+
+    static func debugCategory(for kind: ActivityEvent.Kind) -> DebugLogEntry.Category {
+        switch kind {
+        case .scan: return .discovery
+        case .command, .recovery: return .command
+        case .schedule: return .schedule
+        case .scene: return .scene
+        case .system: return .app
+        }
     }
 
     func aggregatePowerState(for lights: [LightDevice]) -> AggregatePowerState {
@@ -887,6 +905,7 @@ extension LightManager {
         applyWorkspaceState(demoWorkspace)
         effectRuns = [:]
         scheduleErrorClear()
+        debugLog.record(.info, .app, "Sample Room opened; commands now go to simulated lights only")
     }
 
     func exitDemoMode() {
@@ -901,6 +920,7 @@ extension LightManager {
         errorClearTask?.cancel()
         errorClearTask = nil
         guard let restoredWorkspace = demoWorkspaceController.exit() else { return }
+        debugLog.record(.info, .app, "Sample Room closed; back to live lights")
         objectWillChange.send()
         applyWorkspaceState(restoredWorkspace)
         effectRuns = [:]
@@ -956,6 +976,7 @@ extension LightManager {
         applyWorkspaceState(demoWorkspace)
         effectRuns = [:]
         scheduleErrorClear()
+        debugLog.record(.info, .app, "Sample Room reset")
     }
 
     func cancelWorkspaceTasks() {

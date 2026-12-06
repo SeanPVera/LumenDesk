@@ -134,6 +134,9 @@ final class LightManager: ObservableObject {
     let scheduleEngine: ScheduleEngine
     let persistenceStore: ApplicationPersistence
     let commandCoordinator: CommandCoordinator
+    /// What Settings › Debug log shows. Observed by that page directly, so
+    /// a burst of lines does not re-render everything watching this hub.
+    let debugLog: DebugLog
     let changeClock: () -> Date
     let identifyDurationNanoseconds: UInt64
     let identifySleep: CommandCoordinator.Sleep
@@ -273,6 +276,7 @@ final class LightManager: ObservableObject {
         commandCoordinator: CommandCoordinator? = nil,
         musicModeController: AudioReactiveSessionController? = nil,
         nanoleafClient: NanoleafClient? = nil,
+        debugLog: DebugLog = .shared,
         changeClock: @escaping () -> Date = Date.init,
         identifyDurationNanoseconds: UInt64 = 2_000_000_000,
         identifySleep: @escaping CommandCoordinator.Sleep = { try await Task.sleep(nanoseconds: $0) }
@@ -285,6 +289,8 @@ final class LightManager: ObservableObject {
         self.scheduleEngine = scheduleEngine ?? ScheduleEngine()
         self.persistenceStore = persistenceStore ?? PersistenceStore.live(legacyDefaults: defaults)
         self.commandCoordinator = commandCoordinator ?? CommandCoordinator()
+        self.debugLog = debugLog
+        debugLog.isVerbose = defaults.bool(forKey: DebugLog.verbosePreferenceKey)
         self.changeClock = changeClock
         self.identifyDurationNanoseconds = identifyDurationNanoseconds
         self.identifySleep = identifySleep
@@ -355,6 +361,7 @@ final class LightManager: ObservableObject {
             self.lifx = lx
         } catch {
             statusMessage = "LIFX init failed: \(error)"
+            trace(.error, .lifx, "Could not start LIFX networking: \(error)")
         }
         do {
             let gv = try GoveeClient()
@@ -362,6 +369,7 @@ final class LightManager: ObservableObject {
             self.govee = gv
         } catch {
             statusMessage = "Govee init failed: \(error). Is another app already bound to UDP 4002?"
+            trace(.error, .govee, "Could not bind UDP 4002 for Govee replies: \(error). Another app may hold the port.")
         }
         if discover { scan() }
         startBackgroundServices()
@@ -408,6 +416,13 @@ final class LightManager: ObservableObject {
         lifxProbe = nil
         goveeProbe = nil
         scanInterfaces = LocalSubnet.interfaces().map(\.description)
+        if scanInterfaces.isEmpty {
+            trace(.warning, .discovery, "No usable IPv4 interface; discovery has nowhere to send")
+        } else {
+            trace(.info, .discovery, "Scanning from \(scanInterfaces.joined(separator: ", "))")
+        }
+        if lifx == nil { trace(.warning, .discovery, "LIFX is not running, so no LIFX lights can answer this scan") }
+        if govee == nil { trace(.warning, .discovery, "Govee is not running, so no Govee lights can answer this scan") }
         lifx?.discover()
         govee?.discover()
         nanoleafDiscoveryError = nil
@@ -437,6 +452,8 @@ final class LightManager: ObservableObject {
                     }
                 }
                 self.logActivity(.scan, title: self.scanResponseCount == 0 ? "Scan found no lights" : "Scan completed", detail: self.scanPhase, isFailure: self.scanResponseCount == 0)
+                self.logProbeReport(self.lifxProbe, from: .lifx, running: self.lifx != nil)
+                self.logProbeReport(self.goveeProbe, from: .govee, running: self.govee != nil)
             }
         }
     }
@@ -543,6 +560,7 @@ final class LightManager: ObservableObject {
         let now = Date()
         for d in devices {
             if now.timeIntervalSince(d.lastSeen) > 75, !d.isStale {
+                trace(.warning, .discovery, "\(d.label) (\(d.address)) stopped answering; last reply \(Int(now.timeIntervalSince(d.lastSeen))) s ago")
                 d.isStale = true
                 stalenessGeneration += 1  // triggers manager @Published, re-renders rooms
             }
@@ -907,6 +925,8 @@ final class LightManager: ObservableObject {
     func appendDiscoveryChange(_ device: LightDevice, kind: DiscoveryChange.Kind, detail: String) {
         guard !discoveryChanges.contains(where: { $0.deviceID == device.id && $0.kind == kind }) else { return }
         discoveryChanges.append(DiscoveryChange(deviceID: device.id, name: device.label, kind: kind, detail: detail))
+        trace(kind == .missing ? .warning : .info, .discovery,
+              "\(device.label) [\(device.id)] \(kind.rawValue.lowercased()): \(detail)")
     }
 
     func clearDiscoveryChanges() { discoveryChanges = [] }
@@ -961,6 +981,7 @@ final class LightManager: ObservableObject {
     }
 
     func publishError(_ message: String, undo: (() -> Void)? = nil) {
+        trace(.error, .app, message)
         commandError = message
         commandErrorUndo = undo
         scheduleErrorClear()
@@ -977,9 +998,57 @@ final class LightManager: ObservableObject {
         }
     }
 
+    // MARK: - Debug log
+
+    /// Records a line in Settings › Debug log. Lines written while the
+    /// Sample Room is open say so, since nothing in them touched a real light.
+    func trace(_ level: DebugLogEntry.Level, _ category: DebugLogEntry.Category,
+               _ message: @autoclosure () -> String) {
+        let simulated = isDemoMode
+        debugLog.record(level, category, simulated ? "Sample Room \u{00B7} \(message())" : message())
+    }
+
+    /// One line per vendor saying what discovery sent, so an empty scan can
+    /// be told apart from one that never left the machine. A client that is
+    /// not running is skipped: it logged why when it failed to start.
+    func logProbeReport(_ report: DiscoveryProbeReport?, from vendor: DebugLogEntry.Category, running: Bool) {
+        guard running else { return }
+        guard let report else {
+            trace(.warning, vendor, "\(vendor.title) discovery reported no probes for this scan")
+            return
+        }
+        let healthy = report.reachedNetwork && report.datagramsFailed == 0
+        trace(healthy ? .info : .warning, vendor, "\(vendor.title) discovery: \(report.summary)")
+    }
+
+    /// The lines an exported log starts with: enough to place a report
+    /// without naming any light.
+    func debugLogHeader() -> [String] {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let build = info?["CFBundleVersion"] as? String ?? "unknown"
+        #if os(macOS)
+        let platform = "macOS"
+        #else
+        let platform = "iOS"
+        #endif
+        let counts = Dictionary(grouping: devices, by: \.brand).mapValues(\.count)
+        let brands = [LightDevice.Brand.lifx, .govee, .nanoleaf]
+            .map { "\($0.displayName) \(counts[$0] ?? 0)" }
+            .joined(separator: " \u{00B7} ")
+        let stale = devices.filter(\.isStale).count
+        return [
+            "LumenDesk \(version) (\(build)) on \(platform) \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Lights: \(devices.count) (\(brands)); \(stale) not answering",
+            "Rooms: \(rooms.count)",
+            "Sample Room open: \(isDemoMode ? "yes" : "no")",
+        ]
+    }
+
     // MARK: - Command queue and confirmed state
 
     func enqueueCommand(for device: LightDevice, coalescingKey: String, summary: String, debounce: TimeInterval = 0.08, operation: @escaping @MainActor () -> Void) {
+        trace(.debug, .command, "\(device.label) [\(device.id)]: queued \u{201C}\(summary)\u{201D}")
         clearExternalChange(device.id)
         let simulated = isDemoMode ? CommandCoordinator.SimulatedCommand(
             isStale: { [weak device] in device?.isStale ?? true },
@@ -1007,6 +1076,7 @@ final class LightManager: ObservableObject {
                 self.recordUnconfirmedSend(
                     device.id, at: Date(),
                     channels: ExternalChange.channels(forCoalescingKey: coalescingKey))
+                self.trace(.warning, .command, "\(device.label) [\(device.id)] at \(device.address): no reading confirmed \u{201C}\(summary)\u{201D}")
                 self.publishError("\(device.label) did not confirm the change. Keep trying or rescan.")
             }
         )

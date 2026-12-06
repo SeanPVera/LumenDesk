@@ -48,7 +48,8 @@ final class GoveeClient {
         } catch {
             // iOS denies multicast membership without the restricted
             // entitlement; discovery still works via the unicast sweep below.
-            NSLog("Govee multicast join failed: %@", String(describing: error))
+            DebugLog.shared.record(.warning, .govee,
+                                   "Multicast join failed: \(error). Discovery falls back to the unicast sweep.")
         }
         socket.onReceive = { [weak self] data, host, _ in
             self?.handle(data: data, from: host)
@@ -333,8 +334,10 @@ final class GoveeClient {
     /// address; this makes Govee agree.
     static func commandAddress(source: String, reported: String?) -> String {
         guard let reported, !reported.isEmpty, reported != source else { return source }
-        // `reported` comes off the network, so it is an argument, never part of the format.
-        NSLog("Govee device reports %@ but answered from %@; using %@", reported, source, source)
+        // Every reply from a moved light says this; the address change
+        // itself is logged once, as a discovery change.
+        DebugLog.shared.record(.debug, .govee,
+                               "A light reports address \(reported) but answered from \(source); commands go to \(source)")
         return source
     }
 

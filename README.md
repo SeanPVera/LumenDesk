@@ -96,6 +96,29 @@ store.
 **Back Up Rooms & Looks** exports portable versioned JSON. Nanoleaf credentials
 remain in Keychain and never enter SQLite backups or exported files.
 
+## Debug log
+
+**Settings › Debug log** shows what LumenDesk did and what went wrong this
+session: scans and what each vendor's discovery sent, lights found, moved,
+stopped answering or back online, commands no reading confirmed, send
+failures (including Govee status polls that never raise an alert), Nanoleaf
+request and live-stream failures, outside changes, Looks and themes applied,
+Sample Room sessions, and every alert the app showed. A save that fails is
+logged here too, where before it vanished silently.
+
+- Filter by level (Everything, Info and up, Warnings and errors, Errors only),
+  by area (Discovery, LIFX, Govee, Nanoleaf, Commands, and so on), or by text.
+- **Record detailed traffic** adds every discovery reply, queued command and
+  background poll failure. It is off by default and remembered.
+- **Copy All** and **Export…** produce plain text: a header with the app
+  version, OS version and light counts by brand, then one timestamped line per
+  entry. Export saves a `.txt` file on macOS and opens the share sheet with
+  one on iPhone and iPad. **Clear…** asks first.
+- The log lives in memory only, holds the newest 2,000 lines, and is gone when
+  LumenDesk quits. Lines written while the Sample Room is open are marked as
+  such. Lines name your lights, their IDs (which include LIFX MAC addresses)
+  and local network addresses, so read an export before you share it.
+
 ## Build
 
 Requirements:

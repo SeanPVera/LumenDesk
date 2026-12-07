@@ -135,13 +135,16 @@ extension LightManager {
 
     /// Ends a studio editing session's live stream. Static-write devices
     /// drop the overlay so the light falls back to its stored state;
-    /// stream-hold devices keep the overlay up and snap it back to the
-    /// applied layout, because the overlay IS their persistence.
+    /// stream-hold devices LumenDesk is holding keep the overlay up and snap
+    /// it back to the applied layout, because the overlay IS their
+    /// persistence. One it is not holding this run drops the overlay too, so
+    /// the light goes back to whatever it showed before the preview.
     func endSegmentPreview(_ device: LightDevice) {
         guard demoWorkspaceController.allowsLiveNetworking else { return }
         segmentPreviewIDs.remove(device.id)
         guard razerActiveIDs.contains(device.id) else { return }
         if segmentStudioProfile(for: device)?.appliesViaStream == true,
+           streamHoldIDs.contains(device.id),
            let held = activeSegmentState(for: device.id) {
             sendRazerLayout(device, state: held)
         } else {
@@ -192,9 +195,11 @@ extension LightManager {
     /// overlay up. Re-sending `razer-on` briefly clears the existing frame on
     /// H60B0, so ordinary keepalives send only the atomic color frame. Mode is
     /// enabled once per session, or explicitly after a known reconnect.
+    /// From here on, for the rest of this run, LumenDesk holds the layout.
     func assertStreamHold(_ device: LightDevice, state: GoveeSegmentState,
                                   forceModeEnable: Bool = false) {
         guard demoWorkspaceController.allowsLiveNetworking else { return }
+        streamHoldIDs.insert(device.id)
         let shouldEnableMode = forceModeEnable || !razerActiveIDs.contains(device.id)
         razerActiveIDs.insert(device.id)
         if shouldEnableMode {
@@ -208,13 +213,29 @@ extension LightManager {
     /// layouts stay current while LumenDesk is running. Ordinary refreshes
     /// send only a frame; known reconnects can explicitly re-enable the mode.
     /// Skipped while the light is off — a frame must never light up a light
-    /// the user switched off.
+    /// the user switched off — and for any layout LumenDesk has not put on
+    /// the light during this run, so opening the app never changes a light.
     func reassertStreamHoldIfNeeded(_ device: LightDevice, forceModeEnable: Bool = false) {
         guard device.brand == .govee, device.isOn, !segmentPreviewIDs.contains(device.id),
+              streamHoldIDs.contains(device.id),
               demoWorkspaceController.allowsLiveNetworking,
               segmentStudioProfile(for: device)?.appliesViaStream == true,
               let held = activeSegmentState(for: device.id) else { return }
         assertStreamHold(device, state: held, forceModeEnable: forceModeEnable)
+    }
+
+    /// A stream-hold layout is on the light only while LumenDesk streams it,
+    /// so one an earlier run applied stopped being held when that run ended.
+    /// Called when discovery first shows the light to be a stream-hold
+    /// fixture: the layout is kept for one-tap re-apply, but scenes, undo,
+    /// effects and "Put it back" stop treating it as what the light shows,
+    /// and nothing is sent.
+    func releaseStreamHoldFromEarlierRun(_ device: LightDevice) {
+        guard device.brand == .govee, !streamHoldIDs.contains(device.id),
+              segmentStudioProfile(for: device)?.appliesViaStream == true,
+              goveeSegmentStates[device.id]?.isActive == true else { return }
+        goveeSegmentStates[device.id]?.isActive = false
+        persistApplicationState()
     }
 
     /// Saves the studio's draft without commanding the light, so a half
@@ -346,6 +367,7 @@ extension LightManager {
         // every static command; bring it down ahead of the solid color,
         // white, or effect frame that triggered this call.
         segmentPreviewIDs.remove(device.id)
+        streamHoldIDs.remove(device.id)
         if razerActiveIDs.contains(device.id) {
             razerActiveIDs.remove(device.id)
             govee?.setRazerMode(deviceID: device.backendID, on: false)

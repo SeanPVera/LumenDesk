@@ -178,6 +178,11 @@ final class LightManager: ObservableObject {
     // The subset currently owned by an open Segment Studio preview. Refresh
     // keepalives must not overwrite these frames with the last applied layout.
     var segmentPreviewIDs: Set<String> = []
+    // Stream-hold layouts LumenDesk has put on the light during this run.
+    // Only these are re-asserted by keepalives, power-on and reconnects: a
+    // layout an earlier run held stopped being held when that run ended, and
+    // opening LumenDesk must leave every light as it finds it.
+    var streamHoldIDs: Set<String> = []
 
     // Custom display names keyed by device id, persisted across sessions.
     var customNames: [String: String] = [:]

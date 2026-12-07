@@ -158,8 +158,12 @@ extension LightManager: GoveeClientDelegate {
                     self.appendDiscoveryChange(existing, kind: .changed, detail: "Address changed from \(oldAddress) to \(address)")
                 }
                 self.markSeen(existing)
-                // On app launch the in-memory mode set is empty, so this
-                // enables streaming once. Routine discovery responses then
+                // A SKU that arrives late can be the first sign that this
+                // is a stream-hold fixture.
+                self.releaseStreamHoldFromEarlierRun(existing)
+                // Re-asserts only a layout held during this run. After an
+                // address change the mode set no longer has the light, so
+                // streaming is enabled once; routine discovery responses
                 // refresh only the frame and cannot create an H60B0 flash.
                 self.reassertStreamHoldIfNeeded(existing)
             } else {
@@ -168,8 +172,10 @@ extension LightManager: GoveeClientDelegate {
                 let device = LightDevice(id: id, brand: .govee, backendID: deviceID,
                                          name: display, address: address, sku: sku)
                 self.upsert(device)
-                // First sighting after an app launch: restore any held layout.
-                self.reassertStreamHoldIfNeeded(device, forceModeEnable: true)
+                // First sighting after an app launch. A layout an earlier run
+                // held is not put back: opening LumenDesk leaves the light as
+                // it finds it.
+                self.releaseStreamHoldFromEarlierRun(device)
             }
         }
     }

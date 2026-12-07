@@ -1176,6 +1176,120 @@ final class DomainTests: XCTestCase {
         }
     }
 
+    // MARK: Stream-hold layouts across launches
+
+    @MainActor
+    private func managerWithHeldLayout(_ layout: GoveeSegmentState, for deviceID: String)
+        throws -> (LightManager, PersistenceStore) {
+        var held = layout
+        held.isActive = true
+        var saved = PersistedApplicationState()
+        saved.goveeSegmentStates = [deviceID: held]
+        let store = temporaryPersistenceStore()
+        try store.save(saved)
+        return (LightManager(defaults: isolatedDefaults(), persistenceStore: store), store)
+    }
+
+    @MainActor
+    func testOpeningLumenDeskLeavesAnEarlierRunsStreamHeldLayoutOffTheLight() async throws {
+        let id = "govee:CURTAIN"
+        let layout = GoveeSegmentState.seed(count: 20, color: .orange, gradient: false)
+        let (manager, store) = try managerWithHeldLayout(layout, for: id)
+
+        manager.goveeDiscovered(deviceID: "CURTAIN", address: "192.0.2.30", sku: "H70B1")
+        await waitUntilState { manager.devices.count == 1 }
+        let curtain = try XCTUnwrap(manager.device(withID: id))
+        // The run's first reading finds it on, showing something else.
+        manager.goveeDidUpdate(deviceID: "CURTAIN", isOn: true, brightness: 60,
+                               r: 0, g: 80, b: 255, kelvin: 0)
+        await settleStateTasks()
+        // A later discovery reply and the refresh tick.
+        manager.goveeDiscovered(deviceID: "CURTAIN", address: "192.0.2.30", sku: "H70B1")
+        await settleStateTasks()
+        manager.refreshAll()
+
+        XCTAssertTrue(curtain.isOn)
+        XCTAssertFalse(manager.razerActiveIDs.contains(id),
+                       "Opening LumenDesk must not stream anything to a light")
+        XCTAssertFalse(manager.streamHoldIDs.contains(id))
+        XCTAssertNil(manager.activeSegmentState(for: id),
+                     "The layout stopped being held when the earlier run ended")
+        XCTAssertNil(manager.snapshot(curtain).segments,
+                     "Scenes, undo and effects must restore what the light shows, not the old layout")
+        XCTAssertEqual(manager.goveeSegmentStates[id]?.colors, layout.colors,
+                       "The layout itself is kept for re-apply")
+        XCTAssertEqual(store.load().goveeSegmentStates[id]?.isActive, false)
+    }
+
+    @MainActor
+    func testALateSKUStillLeavesAnEarlierRunsStreamHeldLayoutOffTheLight() async throws {
+        let id = "govee:STRING"
+        let layout = GoveeSegmentState.seed(count: 100, color: .red, gradient: false)
+        let (manager, _) = try managerWithHeldLayout(layout, for: id)
+
+        manager.goveeDiscovered(deviceID: "STRING", address: "192.0.2.31", sku: nil)
+        await waitUntilState { manager.devices.count == 1 }
+        manager.goveeDidUpdate(deviceID: "STRING", isOn: true, brightness: 80,
+                               r: 255, g: 255, b: 255, kelvin: 0)
+        await settleStateTasks()
+        // Only now does the light say it is a string light.
+        manager.goveeDiscovered(deviceID: "STRING", address: "192.0.2.31", sku: "H70C1")
+        await settleStateTasks()
+
+        XCTAssertFalse(manager.razerActiveIDs.contains(id))
+        XCTAssertNil(manager.activeSegmentState(for: id))
+    }
+
+    @MainActor
+    func testAStreamLayoutAppliedThisRunIsHeldUntilSomethingElseReplacesIt() async throws {
+        let manager = LightManager(defaults: isolatedDefaults(), persistenceStore: temporaryPersistenceStore())
+        manager.goveeDiscovered(deviceID: "CURTAIN", address: "192.0.2.30", sku: "H70B1")
+        await waitUntilState { manager.devices.count == 1 }
+        let curtain = try XCTUnwrap(manager.devices.first)
+        manager.goveeDidUpdate(deviceID: "CURTAIN", isOn: true, brightness: 60,
+                               r: 255, g: 255, b: 255, kelvin: 0)
+        await settleStateTasks()
+
+        manager.applySegments(curtain, state: .seed(count: 20, color: .orange, gradient: false))
+        XCTAssertTrue(manager.streamHoldIDs.contains(curtain.id))
+        XCTAssertTrue(manager.razerActiveIDs.contains(curtain.id))
+
+        // Power-off clears the overlay on the light; the hold puts it back.
+        manager.razerActiveIDs.remove(curtain.id)
+        manager.refreshAll()
+        XCTAssertTrue(manager.razerActiveIDs.contains(curtain.id),
+                      "A layout applied this run is re-asserted")
+        // Discovery replies do not release a layout held this run.
+        manager.goveeDiscovered(deviceID: "CURTAIN", address: "192.0.2.30", sku: "H70B1")
+        await settleStateTasks()
+        XCTAssertNotNil(manager.activeSegmentState(for: curtain.id))
+
+        // A solid colour replaces it, and the hold ends with it.
+        manager.markSegmentsInactive(curtain)
+        XCTAssertFalse(manager.streamHoldIDs.contains(curtain.id))
+        manager.refreshAll()
+        XCTAssertFalse(manager.razerActiveIDs.contains(curtain.id))
+    }
+
+    @MainActor
+    func testCancellingAPreviewOfALayoutNotHeldThisRunDropsTheOverlay() async throws {
+        let id = "govee:CURTAIN"
+        let layout = GoveeSegmentState.seed(count: 20, color: .orange, gradient: false)
+        let (manager, _) = try managerWithHeldLayout(layout, for: id)
+        manager.goveeDiscovered(deviceID: "CURTAIN", address: "192.0.2.30", sku: "H70B1")
+        await waitUntilState { manager.devices.count == 1 }
+        let curtain = try XCTUnwrap(manager.device(withID: id))
+        manager.goveeDidUpdate(deviceID: "CURTAIN", isOn: true, brightness: 60,
+                               r: 0, g: 80, b: 255, kelvin: 0)
+        await settleStateTasks()
+
+        manager.previewSegments(curtain, state: .seed(count: 20, color: .green, gradient: false))
+        XCTAssertTrue(manager.razerActiveIDs.contains(id))
+        manager.endSegmentPreview(curtain)
+        XCTAssertFalse(manager.razerActiveIDs.contains(id),
+                       "The light goes back to what it showed before the preview, not to an old layout")
+    }
+
     @MainActor
     private func waitUntilState(_ condition: @escaping @MainActor () async -> Bool) async {
         for _ in 0..<1000 {

@@ -16,6 +16,11 @@ is active.
 - The live canvas shows literal fixture colour, output level, reachability, and
   relative placement.
 - Selection exposes shared power, brightness, white point, and colour controls.
+  Click a light to add or remove it. The bar above the canvas shows how many
+  lights are selected and offers **All**, **None**, and **Invert**. On macOS,
+  drag a box across empty floor to select every light it touches; hold Shift
+  or Command to add to the current selection instead. **Lights in room**, beside
+  the canvas, lists every light by name with a checkbox.
 - Segment, matrix, and panel tools appear only for a fixture with that
   capability.
 - Status is explicit: **Confirmed**, **Pending**, **Changed elsewhere**, or

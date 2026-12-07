@@ -852,8 +852,11 @@ private struct RoomCanvasWorkspace: View {
                     HStack(spacing: 0) {
                         canvasColumn
                         Divider().overlay(Lumen.rule)
-                        selectionInspector
-                            .frame(width: min(330, max(280, geometry.size.width * 0.27)))
+                        VStack(spacing: 0) {
+                            lightChecklist(scrolls: true)
+                            selectionInspector
+                        }
+                        .frame(width: min(330, max(280, geometry.size.width * 0.27)))
                     }
                     .frame(maxHeight: .infinity)
                 } else {
@@ -861,6 +864,7 @@ private struct RoomCanvasWorkspace: View {
                         VStack(spacing: 16) {
                             canvasColumn
                                 .frame(minHeight: 240, idealHeight: 280)
+                            lightChecklist(scrolls: false)
                             selectionInspector
                         }
                     }
@@ -909,13 +913,19 @@ private struct RoomCanvasWorkspace: View {
                 .font(.polarDisplay(28, weight: .bold))
                 .lineLimit(1)
             if showsInstruction {
-                Text("Click a light to select it, double-click to open its page. Drag to arrange.")
+                Text(Self.instruction)
                     .font(LumenType.body(size: 12))
                     .foregroundStyle(Lumen.meter)
                     .lineLimit(1)
             }
         }
     }
+
+    #if os(macOS)
+    private static let instruction = "Click lights to select, or drag a box across empty floor. Double-click to open; drag a light to move it."
+    #else
+    private static let instruction = "Tap lights to select. Double-tap to open; drag a light to move it."
+    #endif
 
     /// The room's status. When it reads Changed elsewhere it is also the way
     /// to the answer: it selects the lights that changed, and the selection
@@ -993,6 +1003,8 @@ private struct RoomCanvasWorkspace: View {
                     NeedsAttentionStrip(lights: lights, openSetup: { session.showingAddOrRepair = true })
                         .padding([.horizontal, .top], 18)
                 }
+                selectionBar
+                    .padding([.horizontal, .top], 18)
                 DirectionARoomField(
                     room: currentRoom,
                     lights: lights,
@@ -1004,6 +1016,54 @@ private struct RoomCanvasWorkspace: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Lumen.canvas)
+    }
+
+    /// Bulk selection: the count, then All, None and Invert, so changing
+    /// which lights the controls act on never means clicking orbs one by one.
+    private var selectionBar: some View {
+        let available = lights.map(\.id)
+        let selectedCount = available.filter { session.selectedFixtureIDs.contains($0) }.count
+        return HStack(spacing: 8) {
+            Text(selectedCount == 0
+                 ? "No lights selected"
+                 : "\(selectedCount) of \(available.count) selected")
+                .font(.polarMono(12))
+                .foregroundStyle(Polar.meter)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.updatesFrequently)
+            Spacer(minLength: 8)
+            Button("All") {
+                session.selectedFixtureIDs = Set(available)
+            }
+            .disabled(selectedCount == available.count)
+            .help("Select every light in \(currentRoom.name)")
+            Button("None") {
+                session.selectedFixtureIDs = []
+            }
+            // A selection whose lights all left the room is kept on purpose
+            // (see RoomWorkspaceSelection.reconciled); None still clears it.
+            .disabled(session.selectedFixtureIDs.isEmpty)
+            .help("Deselect every light")
+            Button("Invert") {
+                session.selectedFixtureIDs = RoomWorkspaceSelection.inverted(
+                    selected: session.selectedFixtureIDs,
+                    available: available
+                )
+            }
+            .help("Select the lights that are not selected, and deselect the rest")
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Selection")
+    }
+
+    private func lightChecklist(scrolls: Bool) -> some View {
+        RoomLightChecklist(
+            lights: lights,
+            selection: selection,
+            scrolls: scrolls
+        )
     }
 
     /// Every light in the room has stopped answering, which on a LAN-only
@@ -1045,6 +1105,14 @@ struct DirectionARoomField: View {
     /// is only a picker, as in Add lights.
     var openLight: ((String) -> Void)? = nil
     @State private var dragOffsets: [String: CGSize] = [:]
+    /// The drag-box in progress, in the field's coordinate space.
+    @State private var marqueeStart: CGPoint? = nil
+    @State private var marqueeEnd: CGPoint? = nil
+    /// The selection when the drag-box began, which an extending box adds to.
+    @State private var marqueeBase: Set<String> = []
+    @State private var marqueeMode: RoomWorkspaceSelection.MarqueeMode = .replace
+
+    private static let coordinateSpaceName = "DirectionARoomField"
 
     var body: some View {
         GeometryReader { geometry in
@@ -1053,20 +1121,25 @@ struct DirectionARoomField: View {
             let horizontalInset: CGFloat = compactWidth ? 34 : 54
             let verticalInset: CGFloat = condensed ? 42 : 46
             ZStack {
-                RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous)
-                    .fill(Polar.stage)
+                stageFloor(size: geometry.size, horizontalInset: horizontalInset,
+                           verticalInset: verticalInset, compact: compactWidth, condensed: condensed)
                 roomGrid
                     .clipShape(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous))
+                    .allowsHitTesting(false)
                 spatialFieldWash(in: geometry.size, horizontalInset: horizontalInset, verticalInset: verticalInset)
                     .clipShape(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous))
                 RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous)
                     .stroke(Polar.wall, lineWidth: 1)
+                    .allowsHitTesting(false)
                 roomDetails
+                    .allowsHitTesting(false)
 
                 ForEach(lights.indices, id: \.self) { index in
                     let light = lights[index]
                     let anchor = canvasAnchor(for: light, index: index)
                     let offset = dragOffsets[light.id] ?? .zero
+                    let center = nodeCenter(for: light, index: index, size: geometry.size,
+                                            horizontalInset: horizontalInset, verticalInset: verticalInset)
                     FixtureCanvasNode(
                         light: light,
                         segmentProfile: manager.segmentProfile(for: light),
@@ -1081,15 +1154,8 @@ struct DirectionARoomField: View {
                         open: openLight.map { handler -> () -> Void in { handler(light.id) } }
                     )
                     .frame(width: nodeWidth(for: light, compact: compactWidth),
-                           height: condensed ? 92 : 118)
-                    .position(
-                        x: horizontalInset
-                            + (geometry.size.width - horizontalInset * 2) * anchor.x
-                            + offset.width,
-                        y: verticalInset
-                            + (geometry.size.height - verticalInset * 2) * anchor.y
-                            + offset.height
-                    )
+                           height: Self.nodeHeight(condensed: condensed))
+                    .position(x: center.x + offset.width, y: center.y + offset.height)
                     .gesture(
                         DragGesture(minimumDistance: 8)
                             .onChanged { value in dragOffsets[light.id] = value.translation }
@@ -1111,11 +1177,101 @@ struct DirectionARoomField: View {
                     .accessibilityAction(named: "Move up") { move(light, index: index, dx: 0, dy: -0.08) }
                     .accessibilityAction(named: "Move down") { move(light, index: index, dx: 0, dy: 0.08) }
                 }
+
+                if let box = marqueeBox {
+                    Rectangle()
+                        .fill(Polar.accent.opacity(0.12))
+                        .overlay(Rectangle().strokeBorder(Polar.accent.opacity(0.85),
+                                                          style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                        .frame(width: box.width, height: box.height)
+                        .position(x: box.midX, y: box.midY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
+            .coordinateSpace(name: Self.coordinateSpaceName)
         }
         .frame(minHeight: 220)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(room.name) fixture canvas")
+    }
+
+    /// The room's floor. On macOS a drag that starts on empty floor draws a
+    /// selection box; drags that start on a light still move that light,
+    /// because the lights sit above the floor and take the gesture first.
+    /// iOS leaves it out: in the narrow layout the field sits inside a
+    /// scroll view, and a floor drag there has to scroll the page.
+    @ViewBuilder
+    private func stageFloor(size: CGSize, horizontalInset: CGFloat, verticalInset: CGFloat,
+                            compact: Bool, condensed: Bool) -> some View {
+        let floor = RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous)
+            .fill(Polar.stage)
+        #if os(macOS)
+        floor.gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.coordinateSpaceName))
+                .onChanged { value in
+                    if marqueeStart == nil {
+                        let modifiers = NSEvent.modifierFlags
+                        marqueeMode = modifiers.contains(.shift) || modifiers.contains(.command)
+                            ? .extend : .replace
+                        marqueeBase = selection
+                        marqueeStart = value.startLocation
+                    }
+                    marqueeEnd = value.location
+                    updateMarqueeSelection(size: size, horizontalInset: horizontalInset,
+                                           verticalInset: verticalInset,
+                                           compact: compact, condensed: condensed)
+                }
+                .onEnded { _ in
+                    marqueeStart = nil
+                    marqueeEnd = nil
+                }
+        )
+        #else
+        floor
+        #endif
+    }
+
+    private var marqueeBox: CGRect? {
+        guard let start = marqueeStart, let end = marqueeEnd else { return nil }
+        return CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
+                      width: abs(end.x - start.x), height: abs(end.y - start.y))
+    }
+
+    private func updateMarqueeSelection(size: CGSize, horizontalInset: CGFloat, verticalInset: CGFloat,
+                                        compact: Bool, condensed: Bool) {
+        guard let box = marqueeBox else { return }
+        var targets: [String: CGRect] = [:]
+        for (index, light) in lights.enumerated() {
+            let center = nodeCenter(for: light, index: index, size: size,
+                                    horizontalInset: horizontalInset, verticalInset: verticalInset)
+            // The node's frame, trimmed at the sides to roughly where the orb
+            // and its name are drawn, since the frame is wider than its label.
+            let width = nodeWidth(for: light, compact: compact) * 0.75
+            let height = Self.nodeHeight(condensed: condensed)
+            targets[light.id] = CGRect(x: center.x - width / 2, y: center.y - height / 2,
+                                       width: width, height: height)
+        }
+        let caught = RoomWorkspaceSelection.marquee(
+            box,
+            targets: targets,
+            base: marqueeBase,
+            mode: marqueeMode
+        )
+        // Only publish real changes: every change rebuilds the inspector.
+        if caught != selection { selection = caught }
+    }
+
+    private static func nodeHeight(condensed: Bool) -> CGFloat { condensed ? 92 : 118 }
+
+    /// Where a light's node is drawn, before any drag in progress.
+    private func nodeCenter(for light: LightDevice, index: Int, size: CGSize,
+                            horizontalInset: CGFloat, verticalInset: CGFloat) -> CGPoint {
+        let anchor = canvasAnchor(for: light, index: index)
+        return CGPoint(
+            x: horizontalInset + (size.width - horizontalInset * 2) * anchor.x,
+            y: verticalInset + (size.height - verticalInset * 2) * anchor.y
+        )
     }
 
     private func spatialFieldWash(in size: CGSize, horizontalInset: CGFloat, verticalInset: CGFloat) -> some View {
@@ -1350,6 +1506,96 @@ private struct FixtureCanvasNode: View {
         }
     }
 
+}
+
+/// The room's lights by name, each with a checkbox, so a light can be picked
+/// without finding its orb. It sits outside `RoomSelectionInspector`, which is
+/// rebuilt whenever the selection changes; inside it, every tick would throw
+/// the list's scroll position away.
+private struct RoomLightChecklist: View {
+    let lights: [LightDevice]
+    @Binding var selection: Set<String>
+    /// In the wide layout the list scrolls within a capped height; in the
+    /// narrow one it lies inside the page's own scroll view.
+    let scrolls: Bool
+
+    private static let rowHeight: CGFloat = 32
+    private static let maximumListHeight: CGFloat = 232
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PolarSectionLabel("Lights in room")
+                .padding(.horizontal, 18)
+            if scrolls {
+                ScrollView { rows }
+                    .frame(height: min(CGFloat(lights.count) * Self.rowHeight, Self.maximumListHeight))
+            } else {
+                rows
+            }
+        }
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Lumen.floor.opacity(0.66))
+        .overlay(alignment: .bottom) { Rectangle().fill(Lumen.rule).frame(height: 1) }
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(lights) { light in
+                RoomLightChecklistRow(
+                    light: light,
+                    isSelected: Binding(
+                        get: { selection.contains(light.id) },
+                        set: { included in
+                            if included { selection.insert(light.id) } else { selection.remove(light.id) }
+                        }
+                    )
+                )
+                .frame(height: Self.rowHeight)
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+}
+
+private struct RoomLightChecklistRow: View {
+    @ObservedObject var light: LightDevice
+    @Binding var isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            PolarCheckbox(isOn: $isSelected, label: light.label)
+            Circle()
+                .fill(light.isOn && !light.isStale ? light.color : Polar.raised)
+                .overlay(Circle().stroke(Polar.rule, lineWidth: 1))
+                .frame(width: 10, height: 10)
+                .accessibilityHidden(true)
+            Text(light.label)
+                .font(LumenType.body(size: 13, weight: isSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 6)
+            Text(light.isStale ? "Not answering" : (light.isOn ? "\(Int(light.brightness * 100))%" : "Off"))
+                .font(.polarMono(11))
+                .foregroundStyle(Polar.meter)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6)
+        .frame(maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? Lumen.ember.opacity(0.10) : Color.clear)
+        )
+        // The whole row toggles, not only the 18-point box.
+        .contentShape(Rectangle())
+        .onTapGesture { isSelected.toggle() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel(light.label)
+        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        .accessibilityAction(.default) { isSelected.toggle() }
+    }
 }
 
 private struct RoomSelectionInspector: View {

@@ -357,6 +357,39 @@ enum RoomWorkspaceSelection {
         // A nonempty stale selection must never expand into a room-wide action.
         selected.isEmpty ? Set(available) : selected.intersection(available)
     }
+
+    /// Every fixture in the room that is not selected now. Members that have
+    /// left the room drop out rather than surviving as hidden selections.
+    static func inverted(selected: Set<String>, available: [String]) -> Set<String> {
+        Set(available).subtracting(selected)
+    }
+
+    enum MarqueeMode: Equatable {
+        /// The box becomes the selection.
+        case replace
+        /// The box adds to the selection held when the drag began.
+        case extend
+    }
+
+    /// The selection a drag-box produces. A fixture is caught as soon as the
+    /// box touches its target rectangle, as Finder catches an icon, so the box
+    /// need not swallow it whole. `base` is the selection when the drag began,
+    /// so shrinking the box releases fixtures it had caught.
+    static func marquee(
+        _ box: CGRect,
+        targets: [String: CGRect],
+        base: Set<String>,
+        mode: MarqueeMode
+    ) -> Set<String> {
+        let box = box.standardized
+        let caught = Set(targets.compactMap { id, target -> String? in
+            box.intersects(target.standardized) ? id : nil
+        })
+        switch mode {
+        case .replace: return caught
+        case .extend: return base.union(caught)
+        }
+    }
 }
 
 /// Region selection is explicit: None must never expand to the whole device.

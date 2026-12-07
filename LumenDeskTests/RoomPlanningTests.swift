@@ -621,6 +621,57 @@ final class RoomWorkspaceTests: XCTestCase {
         XCTAssertEqual(RoomWorkspaceSelection.targets(selected: removed, available: ["b", "c"]), [])
     }
 
+    func testInvertSelectsTheRestOfTheRoomAndDropsDepartedFixtures() {
+        XCTAssertEqual(RoomWorkspaceSelection.inverted(selected: ["a"], available: ["a", "b", "c"]), ["b", "c"])
+        XCTAssertEqual(RoomWorkspaceSelection.inverted(selected: [], available: ["a", "b"]), ["a", "b"])
+        XCTAssertEqual(RoomWorkspaceSelection.inverted(selected: ["a", "b"], available: ["a", "b"]), [])
+        // A fixture that left the room must not survive the invert as a hidden member.
+        XCTAssertEqual(RoomWorkspaceSelection.inverted(selected: ["gone", "a"], available: ["a", "b"]), ["b"])
+    }
+
+    func testMarqueeCatchesFixturesItTouchesInAnyDragDirection() {
+        let targets: [String: CGRect] = [
+            "left": CGRect(x: 0, y: 0, width: 20, height: 20),
+            "middle": CGRect(x: 50, y: 0, width: 20, height: 20),
+            "right": CGRect(x: 100, y: 0, width: 20, height: 20)
+        ]
+        // Touching the edge of a target is enough; swallowing it is not needed.
+        let box = CGRect(x: 15, y: 5, width: 40, height: 5)
+        XCTAssertEqual(
+            RoomWorkspaceSelection.marquee(box, targets: targets, base: ["right"], mode: .replace),
+            ["left", "middle"]
+        )
+        // Dragging up and to the left gives a negative-sized box.
+        let reversed = CGRect(x: 55, y: 10, width: -40, height: -5)
+        XCTAssertEqual(
+            RoomWorkspaceSelection.marquee(reversed, targets: targets, base: [], mode: .replace),
+            ["left", "middle"]
+        )
+        XCTAssertEqual(
+            RoomWorkspaceSelection.marquee(CGRect(x: 30, y: 40, width: 10, height: 10),
+                                           targets: targets, base: ["left"], mode: .replace),
+            []
+        )
+    }
+
+    func testExtendingMarqueeAddsToTheSelectionHeldWhenTheDragBegan() {
+        let targets: [String: CGRect] = [
+            "a": CGRect(x: 0, y: 0, width: 10, height: 10),
+            "b": CGRect(x: 40, y: 0, width: 10, height: 10)
+        ]
+        let box = CGRect(x: 35, y: 0, width: 10, height: 10)
+        XCTAssertEqual(
+            RoomWorkspaceSelection.marquee(box, targets: targets, base: ["a"], mode: .extend),
+            ["a", "b"]
+        )
+        // Shrinking the box off a fixture releases it, but never the base.
+        XCTAssertEqual(
+            RoomWorkspaceSelection.marquee(CGRect(x: 200, y: 0, width: 1, height: 1),
+                                           targets: targets, base: ["a"], mode: .extend),
+            ["a"]
+        )
+    }
+
     @MainActor
     func testUndoCancelsPendingDebouncedBrightness() throws {
         let manager = LightManager(defaults: UserDefaults(suiteName: UUID().uuidString)!,

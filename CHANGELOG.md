@@ -4,6 +4,37 @@ What changed in each LumenDesk release. The release workflow copies the
 section whose heading matches the tag into that tag's GitHub release, above
 the install steps, so write each entry for someone deciding whether to update.
 
+## 2.2 - Unreleased
+
+### iPhone and iPad
+
+- **Rooms open when you tap them**, on every width, and Back always goes one
+  step. Tap a light to control only that light; its name, power and brightness
+  stay in reach however many lights the room has.
+- **Everything is reachable at phone width and with large text**: the Look
+  Composer, Nanoleaf pairing, Live, Settings and the painters. Controls have
+  44-point touch areas, and scrolling across a slider or a light no longer
+  changes it.
+- **Setup asks before it searches** and changes nothing until you finish.
+
+### Fixed everywhere
+
+- Leaving a Govee painter no longer applies what you painted. Only Apply does;
+  the paint is kept as a draft.
+- "Confirmed" now means the light reported what was asked. Lights that never
+  answered, cancelled changes and layouts a light can't report say so instead.
+- A Look, room or setup that can't be saved is never shown as saved. Your draft
+  stays open to try again or export.
+- **None** stays none. It no longer turns into the whole room.
+- Previewing or saving a Look for one room no longer reaches lights in others,
+  switches on lights that were off, or replaces a segment layout without asking.
+- Ending a preview no longer overwrites a light you changed by hand since.
+- Rooms can run Live with different responses. Changing one leaves the other.
+- Saved lights keep their name and place while the network is searched.
+- Deleting a room asks first. Deleted rooms and Looks can be put back later from
+  Settings › Backup, and earlier versions of a Look from its menu.
+- White point offers only what each model can show.
+
 ## 2.1 - 2026-10-19
 
 ### Govee String Downlights (H608B) and Uplighter Floor Lamp (H60B0)

@@ -437,7 +437,7 @@ extension View {
 
 // MARK: - Button styles
 
-/// The lit key: a chalk face with the legend cut out of it.
+/// The lit key: an accent face with a white legend.
 struct LumenPrimaryButtonStyle: ButtonStyle {
     var compact: Bool = false
 
@@ -469,12 +469,12 @@ private struct LumenKeyFace: View {
     }
 
     private var face: Color {
-        if lit { return configuration.isPressed ? Lumen.studioAccent.opacity(0.8) : Lumen.studioAccent }
+        if lit { return Polar.accentFill.opacity(configuration.isPressed ? PolarButtonStyle.pressedFillOpacity : 1) }
         return configuration.isPressed ? Lumen.stripLoud : Lumen.stripRaised
     }
 
     private var legend: Color {
-        if lit { return Lumen.stage }
+        if lit { return .white }
         return configuration.isPressed ? Lumen.lit : Lumen.chalk
     }
 
@@ -482,7 +482,7 @@ private struct LumenKeyFace: View {
         #if os(macOS)
         return .system(size: compact ? 11.5 : 12.5, weight: .medium)
         #else
-        return LumenType.display(size: compact ? 11.5 : 12.5, weight: .medium)
+        return LumenType.display(size: compact ? 12 : 13, weight: .medium)
         #endif
     }
 
@@ -503,14 +503,14 @@ private struct LumenKeyFace: View {
 struct LumenDangerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.polarUI(13, weight: .medium))
             .foregroundStyle(Lumen.fail)
             .padding(.vertical, 9)
             .padding(.horizontal, 15)
             .lumenInteractiveTarget()
             .background(
                 RoundedRectangle(cornerRadius: Lumen.controlRadius, style: .continuous)
-                    .fill(Lumen.fail.opacity(configuration.isPressed ? 0.20 : 0.11))
+                    .fill(Polar.attentionFill.opacity(configuration.isPressed ? PolarButtonStyle.pressedFillOpacity : 1))
             )
             .contentShape(RoundedRectangle(cornerRadius: Lumen.controlRadius, style: .continuous))
     }
@@ -601,6 +601,16 @@ extension View {
         #if os(macOS)
         return frame(minWidth: minWidth, idealWidth: idealWidth,
                      minHeight: minHeight, idealHeight: idealHeight)
+        #else
+        return self
+        #endif
+    }
+
+    /// A tooltip naming a key or a click. iOS has no tooltips and reads help
+    /// text aloud as a hint, where neither would make sense.
+    func desktopHelp(_ text: String) -> some View {
+        #if os(macOS)
+        return help(text)
         #else
         return self
         #endif

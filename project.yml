@@ -149,7 +149,36 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: LumenDeskTests/BrotliBridge.h
         HEADER_SEARCH_PATHS:
           - "$(SRCROOT)/Vendor/brotli/c/include"
+  LumenDeskUITests:
+    # Touch smoke tests for iPhone and iPad simulators, over the simulated
+    # lights in LumenDesk/Services/UITestFixture.swift. They have a scheme of
+    # their own so the LumenDesk scheme still tests on macOS alone.
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: LumenDeskUITests
+    dependencies:
+      - target: LumenDesk
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumendesk.LumenDeskUITests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: LumenDesk
 schemes:
+  LumenDeskUITests:
+    build:
+      targets:
+        LumenDesk: [run, test]
+        LumenDeskUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - name: LumenDeskUITests
+          parallelizable: false
   LumenDesk:
     build:
       targets:

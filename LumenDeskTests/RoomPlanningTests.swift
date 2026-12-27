@@ -582,6 +582,9 @@ final class RoomWorkspaceTests: XCTestCase {
             if case .solid = manager.themeCapability(for: $0) { return true }
             return false
         }
+        // One of these is the Sample Room's offline light, which a preview now
+        // skips and reports. This test is about scope, so both answer.
+        for bulb in bulbs { bulb.isStale = false }
         XCTAssertGreaterThanOrEqual(bulbs.count, 2)
         let a = try XCTUnwrap(bulbs.first)
         let b = try XCTUnwrap(bulbs.last)
@@ -607,9 +610,12 @@ final class RoomWorkspaceTests: XCTestCase {
     }
 
     func testSelectionNeverExpandsAStaleSelectionToTheWholeRoom() {
-        XCTAssertEqual(RoomWorkspaceSelection.targets(selected: ["gone"], available: ["a", "b"]), [])
-        XCTAssertEqual(RoomWorkspaceSelection.targets(selected: [], available: ["a", "b"]), ["a", "b"])
-        XCTAssertEqual(RoomWorkspaceSelection.targets(selected: ["a", "gone"], available: ["a", "b"]), ["a"])
+        XCTAssertEqual(RoomTarget.lights(["gone"]).deviceIDs(in: ["a", "b"]), [])
+        XCTAssertEqual(RoomTarget.lights(["a", "gone"]).deviceIDs(in: ["a", "b"]), ["a"])
+        // The whole room is its own choice. An empty selection used to stand
+        // in for it, which turned None into All.
+        XCTAssertEqual(RoomTarget.wholeRoom.deviceIDs(in: ["a", "b"]), ["a", "b"])
+        XCTAssertEqual(RoomTarget.lights([]).deviceIDs(in: ["a", "b"]), [])
     }
 
     func testSelectionDropsRemovedFixturesWithoutInventingMembers() {
@@ -618,7 +624,7 @@ final class RoomWorkspaceTests: XCTestCase {
         // stays until cleared, so the next edit cannot widen to the whole room.
         let removed = RoomWorkspaceSelection.reconciled(selected: ["gone"], available: ["b", "c"])
         XCTAssertEqual(removed, ["gone"])
-        XCTAssertEqual(RoomWorkspaceSelection.targets(selected: removed, available: ["b", "c"]), [])
+        XCTAssertEqual(RoomTarget.lights(removed).deviceIDs(in: ["b", "c"]), [])
     }
 
     func testInvertSelectsTheRestOfTheRoomAndDropsDepartedFixtures() {
@@ -1063,10 +1069,10 @@ final class RoomCanvasRenderTests: XCTestCase {
                           manager, width: 640, height: 620)
         let room = try XCTUnwrap(manager.rooms.first)
         try await capture("look-composer-680", LookComposerView(
-            room: room, initialSelection: []
+            room: room
         ), manager, width: 680, height: 900)
         try await capture("look-composer-1040", LookComposerView(
-            room: room, initialSelection: []
+            room: room
         ), manager, width: 1040, height: 1000)
         // Polar light pages: demo fixtures where the Sample Room has the
         // model, stand-alone devices (never added to the manager, so nothing

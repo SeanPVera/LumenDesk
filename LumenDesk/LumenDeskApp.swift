@@ -2,11 +2,30 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 import UniformTypeIdentifiers
+#else
+import UIKit
 #endif
 
 @main
 struct LumenDeskApp: App {
-    @StateObject private var manager = LightManager()
+    @StateObject private var manager = LumenDeskApp.makeManager()
+
+    /// The app's one manager. A debug build launched by the UI tests gets one
+    /// with simulated lights and storage of its own.
+    @MainActor
+    private static func makeManager() -> LightManager {
+        #if DEBUG
+        if let fixture = UITestFixture.current { return fixture.makeManager() }
+        #endif
+        return LightManager()
+    }
+
+    private static var viewDefaults: UserDefaults {
+        #if DEBUG
+        if let fixture = UITestFixture.current { return fixture.defaults }
+        #endif
+        return .standard
+    }
 
     var body: some Scene {
         #if os(macOS)
@@ -15,6 +34,7 @@ struct LumenDeskApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(manager)
+                .defaultAppStorage(Self.viewDefaults)
                 .preferredColorScheme(.dark)
         }
         #endif
@@ -49,7 +69,7 @@ struct LumenDeskApp: App {
             RoomCanvasSettingsView(style: .toolbarTabs)
                 .environmentObject(manager)
                 .preferredColorScheme(.dark)
-                .managedActionConfirmations(manager)
+                .managedActionConfirmations(manager, window: .settings)
         }
 
         MenuBarExtra {
@@ -114,6 +134,7 @@ struct RootView: View {
     @AppStorage("LumenDesk.hasOnboarded.v1") private var hasOnboarded = false
     @AppStorage(AppPreferenceKey.quietInterface) private var quietInterface = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         RoomCanvasShellView(
@@ -122,25 +143,65 @@ struct RootView: View {
         )
         .animation(reduceMotion || quietInterface ? nil : .easeInOut(duration: 0.18), value: hasOnboarded)
         .managedActionConfirmations(manager)
-        .onAppear { startReturningWorkspace() }
-        .onChange(of: hasOnboarded) { _ in startReturningWorkspace() }
-        .onChange(of: manager.isDemoMode) { _ in startReturningWorkspace() }
+        // Add lights owns a first run's first search, and with it the system's
+        // Local Network prompt, so nothing touches the network before then.
+        .onAppear { manager.resumeWorkspace() }
+        .onChange(of: hasOnboarded) { _ in manager.resumeWorkspace() }
+        .onChange(of: manager.isDemoMode) { _ in manager.resumeWorkspace() }
+        .onChange(of: scenePhase, perform: phaseChanged)
     }
 
-    private func startReturningWorkspace() {
-        // First-run Prepare owns the first scan and permission prompt. The
-        // transport actors still initialize so its Find step can scan.
-        manager.start(discover: hasOnboarded)
+    private func phaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            #if os(iOS)
+            // iOS stops the microphone and every timer behind a locked screen
+            // or another app. The lights are put back while there is time to.
+            BackgroundGrace.run { manager.suspendLiveShows() }
+            #endif
+        case .active:
+            manager.retryDiscoveryAfterReturning()
+        default:
+            break
+        }
     }
 }
 
+#if os(iOS)
+/// Asks iOS for a moment to finish what `work` starts, so the packets that
+/// restore a room leave before the app is suspended.
+@MainActor
+private final class BackgroundGrace {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    static func run(seconds: Double = 2, _ work: () -> Void) {
+        let grace = BackgroundGrace()
+        grace.task = UIApplication.shared.beginBackgroundTask(withName: "Restore lights") { grace.end() }
+        work()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { grace.end() }
+    }
+
+    private func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+    }
+}
+#endif
+
 private struct ConfirmationPresentationModifier: ViewModifier {
     @ObservedObject var coordinator: ConfirmationCoordinator
+    let window: ConfirmationCoordinator.Presenter.Window
+    @State private var id = UUID()
 
     func body(content: Content) -> some View {
+        // `alert(item:)` still backs this: the title, wording and role all
+        // come from the request.
         content.alert(item: Binding(
-            get: { coordinator.pendingRequest },
-            set: { if $0 == nil { coordinator.dismissPendingRequest() } }
+            get: { coordinator.isFrontmostPresenter(id) ? coordinator.pendingRequest : nil },
+            // SwiftUI also clears this when a sheet opens over the view, which
+            // is not an answer: only the view on top may take one.
+            set: { if $0 == nil, coordinator.isFrontmostPresenter(id) { coordinator.dismissPendingRequest() } }
         )) { request in
             Alert(
                 title: Text(request.title),
@@ -151,11 +212,16 @@ private struct ConfirmationPresentationModifier: ViewModifier {
                 secondaryButton: .cancel(coordinator.cancelPendingRequest)
             )
         }
+        .onAppear { coordinator.registerPresenter(id, in: window) }
+        .onDisappear { coordinator.unregisterPresenter(id) }
     }
 }
 
 extension View {
-    func managedActionConfirmations(_ manager: LightManager) -> some View {
-        modifier(ConfirmationPresentationModifier(coordinator: manager.confirmationCoordinator))
+    /// Shows this app's pending confirmations. Every sheet that can ask for
+    /// one needs this: an alert on the view behind a sheet never appears.
+    func managedActionConfirmations(_ manager: LightManager,
+                                    window: ConfirmationCoordinator.Presenter.Window = .main) -> some View {
+        modifier(ConfirmationPresentationModifier(coordinator: manager.confirmationCoordinator, window: window))
     }
 }

@@ -94,7 +94,7 @@ struct LumenDeskCommands: Commands {
             Divider()
             Button("Refresh Network") {
                 manager.start(discover: false)
-                manager.scan()
+                manager.findLights()
             }
             .keyboardShortcut("r", modifiers: .command)
             Button("Cancel Queued Light Commands") { manager.cancelQueuedCommands() }

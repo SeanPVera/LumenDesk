@@ -220,7 +220,29 @@ struct PolarStatusPill: View {
 /// Polar keys. `.prominent` is the electric-blue primary, `.quiet` a raised
 /// well, `.selected` the blue-tinted state used by segmented choices.
 struct PolarButtonStyle: ButtonStyle {
-    enum Kind { case prominent, quiet, selected, danger }
+    enum Kind: CaseIterable {
+        case prominent, quiet, selected, danger
+
+        var fill: Color {
+            switch self {
+            case .prominent: return Polar.accentFill
+            case .quiet: return Polar.raised
+            case .selected: return Polar.accent.opacity(0.22)
+            case .danger: return Polar.attentionFill
+            }
+        }
+
+        var legend: Color {
+            switch self {
+            case .prominent: return Color.white
+            case .quiet: return Polar.chalk
+            case .selected: return Polar.select
+            case .danger: return Polar.attention
+            }
+        }
+    }
+    static let pressedFillOpacity = 0.75
+
     var kind: Kind = .quiet
     var compact: Bool = false
 
@@ -235,21 +257,11 @@ private struct PolarButtonFace: View {
     let compact: Bool
     @Environment(\.isEnabled) private var isEnabled
 
-    private var fill: Color {
+    private var outline: Color {
         switch kind {
-        case .prominent: return Polar.accent
-        case .quiet: return Polar.raised
-        case .selected: return Polar.accent.opacity(0.22)
-        case .danger: return Polar.attention.opacity(0.14)
-        }
-    }
-
-    private var legend: Color {
-        switch kind {
-        case .prominent: return Color.white
-        case .quiet: return Polar.chalk
-        case .selected: return Polar.select
-        case .danger: return Polar.attention
+        case .selected: return Polar.accent
+        case .danger: return Polar.attention.opacity(0.45)
+        case .prominent, .quiet: return Color.white.opacity(0.06)
         }
     }
 
@@ -257,17 +269,50 @@ private struct PolarButtonFace: View {
         let shape = RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous)
         configuration.label
             .font(.polarUI(compact ? 12 : 13, weight: .semibold))
-            .foregroundStyle(legend)
+            .foregroundStyle(kind.legend)
             .padding(.horizontal, compact ? 10 : 14)
             .padding(.vertical, compact ? 5 : 8)
             .frame(minHeight: compact ? 26 : 32)
-            .background(shape.fill(fill.opacity(configuration.isPressed ? 0.75 : 1)))
-            .overlay(shape.stroke(kind == .selected ? Polar.accent : Color.white.opacity(0.06), lineWidth: 1))
+            .background(shape.fill(kind.fill.opacity(configuration.isPressed ? PolarButtonStyle.pressedFillOpacity : 1)))
+            .overlay(shape.stroke(outline, lineWidth: 1))
             .shadow(color: kind == .prominent ? Polar.accent.opacity(0.35) : .clear, radius: 10)
             .opacity(isEnabled ? 1 : 0.4)
-            .contentShape(shape)
+            // The key keeps its drawn size; the space around it is touchable.
+            .frame(minWidth: PolarTouch.minimum, minHeight: PolarTouch.minimum)
+            .contentShape(Rectangle())
     }
 }
+
+// MARK: Touch slider
+
+#if os(iOS)
+/// The travel of every fader and dial on iOS: the system slider, which only
+/// moves when its thumb is dragged. A scroll that begins on the track scrolls
+/// the page and leaves the light alone; the drawn faders used on the desktop
+/// jump to wherever they are touched, so they are not used here.
+struct PolarTouchSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var tint: Color = Polar.accent
+    /// A colour ramp drawn above the travel, where position has a colour.
+    var ramp: LinearGradient? = nil
+    var quantize: (Double) -> Double = { $0 }
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let ramp {
+                Capsule().fill(ramp).frame(height: 4).accessibilityHidden(true)
+            }
+            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) },
+                                  set: { value = quantize($0) }),
+                   in: range, onEditingChanged: onEditingChanged)
+                .tint(tint)
+                .frame(minHeight: PolarTouch.minimum)
+        }
+    }
+}
+#endif
 
 // MARK: Instrument slider
 
@@ -284,8 +329,6 @@ struct InstrumentSlider: View {
     var readout: (Double) -> String = { "\(Int(($0 * 100).rounded()))%" }
     var onCommit: ((Double) -> Void)? = nil
 
-    @State private var dragging = false
-
     private var fraction: Double {
         let span = range.upperBound - range.lowerBound
         guard span > 0 else { return 0 }
@@ -301,39 +344,7 @@ struct InstrumentSlider: View {
                     .font(.polarMono(12, weight: .semibold))
                     .foregroundStyle(Polar.chalk)
             }
-            GeometryReader { proxy in
-                let width = max(1, proxy.size.width)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Polar.stage)
-                        .overlay(Capsule().stroke(Polar.rule, lineWidth: 1))
-                    Capsule()
-                        .fill(LinearGradient(colors: fill, startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(10, width * fraction))
-                        .shadow(color: (fill.last ?? Polar.accent).opacity(0.45), radius: 8)
-                    Circle()
-                        .fill(Polar.chalk)
-                        .frame(width: dragging ? 18 : 16, height: dragging ? 18 : 16)
-                        .shadow(color: Color.black.opacity(0.4), radius: 2, y: 1)
-                        .offset(x: min(max(0, width * fraction - 8), width - 16))
-                }
-                .frame(height: 10)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { drag in
-                            dragging = true
-                            value = quantized(Double(drag.location.x / width))
-                        }
-                        .onEnded { drag in
-                            dragging = false
-                            let final = quantized(Double(drag.location.x / width))
-                            value = final
-                            onCommit?(final)
-                        }
-                )
-            }
-            .frame(height: 22)
+            travel
         }
         .focusableCompat()
         .onHorizontalMoveCompat { nudge($0) }
@@ -349,9 +360,57 @@ struct InstrumentSlider: View {
         }
     }
 
+    #if os(iOS)
+    private var travel: some View {
+        PolarTouchSlider(value: $value, range: range, tint: fill.last ?? Polar.accent, quantize: snapped,
+                         onEditingChanged: { editing in if !editing { onCommit?(value) } })
+    }
+    #else
+    @State private var dragging = false
+
+    private var travel: some View {
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Polar.stage)
+                    .overlay(Capsule().stroke(Polar.rule, lineWidth: 1))
+                Capsule()
+                    .fill(LinearGradient(colors: fill, startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(10, width * fraction))
+                    .shadow(color: (fill.last ?? Polar.accent).opacity(0.45), radius: 8)
+                Circle()
+                    .fill(Polar.chalk)
+                    .frame(width: dragging ? 18 : 16, height: dragging ? 18 : 16)
+                    .shadow(color: Color.black.opacity(0.4), radius: 2, y: 1)
+                    .offset(x: min(max(0, width * fraction - 8), width - 16))
+            }
+            .frame(height: 10)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        dragging = true
+                        value = quantized(Double(drag.location.x / width))
+                    }
+                    .onEnded { drag in
+                        dragging = false
+                        let final = quantized(Double(drag.location.x / width))
+                        value = final
+                        onCommit?(final)
+                    }
+            )
+        }
+        .frame(height: 22)
+    }
+
     private func quantized(_ raw: Double) -> Double {
         let clamped = min(max(raw, 0), 1)
-        let rawValue = range.lowerBound + clamped * (range.upperBound - range.lowerBound)
+        return snapped(range.lowerBound + clamped * (range.upperBound - range.lowerBound))
+    }
+    #endif
+
+    private func snapped(_ rawValue: Double) -> Double {
         guard step > 0 else { return rawValue }
         let stepped = (rawValue / step).rounded() * step
         return min(max(stepped, range.lowerBound), range.upperBound)
@@ -367,7 +426,9 @@ struct InstrumentSlider: View {
 // MARK: Instrument dial
 
 /// A 270° dial, used for white point. The arc is drawn in the quantity's own
-/// gradient (warm → cool for Kelvin); drag vertically or use arrow keys.
+/// gradient (warm → cool for Kelvin). On the desktop, drag it or use the arrow
+/// keys; on iOS the dial is a read-out over a system slider, because dragging
+/// up and down on it is also how the page scrolls.
 struct InstrumentDial: View {
     let title: String
     @Binding var value: Double
@@ -378,7 +439,9 @@ struct InstrumentDial: View {
     var diameter: CGFloat = 132
     var onCommit: ((Double) -> Void)? = nil
 
+    #if !os(iOS)
     @State private var dragStart: Double? = nil
+    #endif
 
     private var fraction: Double {
         let span = range.upperBound - range.lowerBound
@@ -388,48 +451,30 @@ struct InstrumentDial: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .trim(from: 0, to: 0.75)
-                    .stroke(Polar.stage, style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                    .rotationEffect(.degrees(135))
-                Circle()
-                    .trim(from: 0, to: 0.75 * fraction)
-                    .stroke(AngularGradient(colors: arc, center: .center,
-                                            startAngle: .degrees(0), endAngle: .degrees(270)),
-                            style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                    .rotationEffect(.degrees(135))
-                    .shadow(color: (arc.last ?? Polar.accent).opacity(0.35), radius: 8)
-                Circle()
-                    .fill(RadialGradient(colors: [Polar.raisedHi, Polar.desk],
-                                         center: .topLeading, startRadius: 4, endRadius: diameter * 0.5))
-                    .padding(22)
-                    .overlay(Circle().stroke(Color.white.opacity(0.06), lineWidth: 1).padding(22))
-                VStack(spacing: 2) {
-                    Text(readout(value))
-                        .font(.polarMono(17, weight: .semibold))
-                        .foregroundStyle(Polar.chalk)
-                    Text(title)
-                        .font(.polarUI(11, weight: .medium))
-                        .foregroundStyle(Polar.meter)
-                }
-            }
-            .frame(width: diameter, height: diameter)
-            .contentShape(Circle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        let start = dragStart ?? value
-                        if dragStart == nil { dragStart = value }
-                        let span = range.upperBound - range.lowerBound
-                        let delta = Double(-drag.translation.height + drag.translation.width) / 220 * span
-                        value = quantized(start + delta)
-                    }
-                    .onEnded { _ in
-                        dragStart = nil
-                        onCommit?(value)
-                    }
-            )
+            #if os(iOS)
+            face
+            PolarTouchSlider(value: $value, range: range, tint: .clear,
+                             ramp: LinearGradient(colors: arc, startPoint: .leading, endPoint: .trailing),
+                             quantize: quantized,
+                             onEditingChanged: { editing in if !editing { onCommit?(value) } })
+            #else
+            face
+                .contentShape(Circle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            let start = dragStart ?? value
+                            if dragStart == nil { dragStart = value }
+                            let span = range.upperBound - range.lowerBound
+                            let delta = Double(-drag.translation.height + drag.translation.width) / 220 * span
+                            value = quantized(start + delta)
+                        }
+                        .onEnded { _ in
+                            dragStart = nil
+                            onCommit?(value)
+                        }
+                )
+            #endif
         }
         .focusableCompat()
         .onVerticalMoveCompat { nudge($0) }
@@ -444,6 +489,36 @@ struct InstrumentDial: View {
             @unknown default: break
             }
         }
+    }
+
+    private var face: some View {
+        ZStack {
+            Circle()
+                .trim(from: 0, to: 0.75)
+                .stroke(Polar.stage, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                .rotationEffect(.degrees(135))
+            Circle()
+                .trim(from: 0, to: 0.75 * fraction)
+                .stroke(AngularGradient(colors: arc, center: .center,
+                                        startAngle: .degrees(0), endAngle: .degrees(270)),
+                        style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                .rotationEffect(.degrees(135))
+                .shadow(color: (arc.last ?? Polar.accent).opacity(0.35), radius: 8)
+            Circle()
+                .fill(RadialGradient(colors: [Polar.raisedHi, Polar.desk],
+                                     center: .topLeading, startRadius: 4, endRadius: diameter * 0.5))
+                .padding(22)
+                .overlay(Circle().stroke(Color.white.opacity(0.06), lineWidth: 1).padding(22))
+            VStack(spacing: 2) {
+                Text(readout(value))
+                    .font(.polarMono(17, weight: .semibold))
+                    .foregroundStyle(Polar.chalk)
+                Text(title)
+                    .font(.polarUI(11, weight: .medium))
+                    .foregroundStyle(Polar.meter)
+            }
+        }
+        .frame(width: diameter, height: diameter)
     }
 
     private func quantized(_ raw: Double) -> Double {
@@ -563,6 +638,47 @@ struct SegmentStrip: View {
     }
 }
 
+// MARK: Checkbox
+
+/// The drawn tick, for rows that are themselves the button.
+struct PolarCheckmark: View {
+    let isOn: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        shape
+            .fill(isOn ? Polar.accentFill : Polar.raised)
+            .overlay(shape.stroke(isOn ? Polar.accent : Polar.meter, lineWidth: 1))
+            .overlay {
+                if isOn {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A square Polar checkbox that works the same on macOS and iOS.
+struct PolarCheckbox: View {
+    @Binding var isOn: Bool
+    let label: String
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            PolarCheckmark(isOn: isOn).lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
+        }
+        .buttonStyle(PolarSwatchButtonStyle())
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "Included" : "Not included")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
 // MARK: Swatch button
 
 /// Press feedback for colour chips without the system's disabled dimming,
@@ -572,6 +688,109 @@ struct PolarSwatchButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.92 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// A line of small swatches. On touch each one needs 44 points, so they wrap
+/// instead of running off the screen.
+struct SwatchFlow<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(iOS)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: PolarTouch.minimum, maximum: 60), spacing: 4)],
+                  alignment: .leading, spacing: 4, content: content)
+        #else
+        HStack(spacing: 6, content: content)
+        #endif
+    }
+}
+
+/// Lays its children out in a line and starts another when the width runs out.
+struct PolarFlow: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = self.lines(in: proposal.width ?? .infinity, sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+        return CGSize(width: lines.map(\.width).max() ?? 0,
+                      height: lines.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(0, lines.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var y = bounds.minY
+        for line in self.lines(in: bounds.width, sizes: sizes) {
+            var x = bounds.minX
+            for index in line.items {
+                // One wider than the whole line is squeezed, not cut off.
+                let size = CGSize(width: min(sizes[index].width, bounds.width), height: sizes[index].height)
+                subviews[index].place(at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
+                                      proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += line.height + lineSpacing
+        }
+    }
+
+    struct Line: Equatable {
+        var items: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    func lines(in width: CGFloat, sizes: [CGSize]) -> [Line] {
+        var lines: [Line] = []
+        var current = Line()
+        for (index, size) in sizes.enumerated() {
+            let needed = current.items.isEmpty ? size.width : current.width + spacing + size.width
+            if !current.items.isEmpty, needed > width {
+                lines.append(current)
+                current = Line(items: [index], width: size.width, height: size.height)
+            } else {
+                current.items.append(index)
+                current.width = needed
+                current.height = max(current.height, size.height)
+            }
+        }
+        if !current.items.isEmpty { lines.append(current) }
+        return lines
+    }
+}
+
+/// A row of tools: one line on the desktop, as many as it takes on touch.
+struct PolarToolRow<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(iOS)
+        PolarFlow(spacing: spacing) { content() }
+        #else
+        HStack(spacing: spacing, content: content)
+        #endif
+    }
+}
+
+/// The exact numbers behind a painter's selection. The desktop keeps them in
+/// their own short scroller. On touch that would trap the page's scroll, so
+/// they fold away instead and the page stays the only thing that scrolls.
+struct ExactValuesList<Rows: View>: View {
+    let count: Int
+    var minimumWidth: CGFloat? = nil
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        #if os(iOS)
+        DisclosureGroup("Exact values (\(count))") {
+            LazyVStack(alignment: .leading, spacing: 0, content: rows)
+        }
+        #else
+        ScrollView(minimumWidth == nil ? .vertical : [.horizontal, .vertical]) {
+            VStack(spacing: 0, content: rows).frame(minWidth: minimumWidth)
+        }
+        .frame(height: min(260, CGFloat(count) * 54))
+        #endif
     }
 }
 

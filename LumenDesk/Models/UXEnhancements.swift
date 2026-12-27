@@ -209,6 +209,8 @@ enum AppPreferenceKey {
     static let menuBarScope = "LumenDesk.menuBarScope.v1"
     static let showMenuBarUrgentOnly = "LumenDesk.menuBarUrgentOnly.v1"
     static let audioPrivacyAcknowledged = "LumenDesk.audioPrivacyAcknowledged.v1"
+    /// Set the first time someone asks LumenDesk to look for real lights.
+    static let hasSearchedForLights = "LumenDesk.hasSearchedForLights.v1"
     /// Ephemeral cross-scene handoff from the menu-bar controller to the
     /// independent Room Canvas session. The canvas clears it after consuming
     /// the requested room so choosing the same room again still produces a

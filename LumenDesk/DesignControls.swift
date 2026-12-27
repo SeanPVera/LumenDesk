@@ -32,6 +32,7 @@ struct SpectrumValueRow: View {
             ViewThatFits(in: .horizontal) {
                 fields(showsRGB: true)
                 fields(showsRGB: false)
+                stackedFields
             }
             if invalidHex {
                 Text("Enter six hex digits, such as #FFB36B.").font(.caption).foregroundStyle(Lumen.warn)
@@ -48,13 +49,9 @@ struct SpectrumValueRow: View {
 
     private func fields(showsRGB: Bool) -> some View {
         HStack(spacing: 12) {
-            Text(name).font(.caption.monospacedDigit()).frame(width: 62, alignment: .leading)
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 18, height: 18)
-                .accessibilityHidden(true)
-            TextField("HEX", text: $hex).textFieldStyle(.roundedBorder)
-                .font(.caption.monospaced()).frame(width: 92)
-                .focused($editingHex).onSubmit(submitHex)
-                .accessibilityLabel("\(name) hex color")
+            nameLabel.frame(width: 62, alignment: .leading)
+            swatch
+            hexField.frame(width: 92)
             if showsRGB {
                 Text("\(rgb.red) · \(rgb.green) · \(rgb.blue)")
                     .font(.caption.monospacedDigit()).foregroundStyle(Lumen.meter)
@@ -62,14 +59,53 @@ struct SpectrumValueRow: View {
                     .accessibilityLabel("Red \(rgb.red), green \(rgb.green), blue \(rgb.blue)")
             }
             Spacer(minLength: 0)
-            TextField("Intensity", value: percent, format: .number.precision(.fractionLength(0)))
-                .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
-                .font(.caption.monospacedDigit()).frame(width: 48)
-                .accessibilityLabel("\(name) intensity percent")
+            intensityField.frame(width: 48)
             Text("%").font(.caption).foregroundStyle(Lumen.meter)
-            Text(state).font(.caption).foregroundStyle(Lumen.meter).frame(minWidth: 44, alignment: .trailing)
+            stateLabel.frame(minWidth: 44, alignment: .trailing)
         }
     }
+
+    /// For narrow screens and large text, where one line would run off.
+    private var stackedFields: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                swatch
+                nameLabel
+                Spacer(minLength: 8)
+                stateLabel
+            }
+            HStack(spacing: 10) {
+                hexField.frame(maxWidth: .infinity)
+                intensityField.frame(maxWidth: 90)
+                Text("%").font(.caption).foregroundStyle(Lumen.meter)
+            }
+        }
+    }
+
+    private var nameLabel: some View { Text(name).font(.caption.monospacedDigit()) }
+
+    private var swatch: some View {
+        RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+    }
+
+    private var hexField: some View {
+        TextField("HEX", text: $hex).textFieldStyle(.roundedBorder)
+            .font(.caption.monospaced())
+            .frame(minHeight: PolarTouch.minimum)
+            .focused($editingHex).onSubmit(submitHex)
+            .accessibilityLabel("\(name) hex color")
+    }
+
+    private var intensityField: some View {
+        TextField("Intensity", value: percent, format: .number.precision(.fractionLength(0)))
+            .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+            .font(.caption.monospacedDigit())
+            .frame(minHeight: PolarTouch.minimum)
+            .accessibilityLabel("\(name) intensity percent")
+    }
+
+    private var stateLabel: some View { Text(state).font(.caption).foregroundStyle(Lumen.meter) }
 
     private func submitHex() {
         guard isEnabled else { return }
@@ -93,6 +129,10 @@ struct SpectrumValueRow: View {
 /// a fixture's own colour, or a CCT ramp.
 struct LumenFaderTrack {
     let gradient: LinearGradient
+    /// The system slider's fill on iOS, which takes one colour.
+    var tint: Color = Polar.accent
+    /// Set where the position along the travel means a colour.
+    var ramp: LinearGradient? = nil
 
     static let beam = LumenFaderTrack(
         gradient: LinearGradient(colors: [Lumen.studioAccent.opacity(0.65), Lumen.studioAccent],
@@ -103,20 +143,22 @@ struct LumenFaderTrack {
     /// travel.
     static let spectrum = beam
 
-    static let kelvin = LumenFaderTrack(gradient: Lumen.kelvinRamp)
+    static let kelvin = LumenFaderTrack(gradient: Lumen.kelvinRamp, tint: .clear, ramp: Lumen.kelvinRamp)
 
     static func tint(_ color: Color) -> LumenFaderTrack {
         LumenFaderTrack(
             gradient: LinearGradient(colors: [color.opacity(0.45), color],
-                                     startPoint: .leading, endPoint: .trailing)
+                                     startPoint: .leading, endPoint: .trailing),
+            tint: color
         )
     }
 }
 
 /// A horizontal fader: a recessed travel, a lit fill, and a chalk cap.
 ///
-/// Drag anywhere on the track to jump to that value; arrow keys nudge on
-/// macOS; VoiceOver gets an adjustable action. `onEditingChanged` keeps the
+/// On the desktop, drag anywhere on the track to jump to that value, or nudge
+/// with the arrow keys. On iOS the travel is the system slider, so a scroll
+/// that starts on it changes nothing. VoiceOver gets an adjustable action. `onEditingChanged` keeps the
 /// commit-on-release semantics the light and segment editors depend on.
 struct LumenFader: View {
     let label: String
@@ -150,9 +192,9 @@ struct LumenFader: View {
             if showsHeader {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(label)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.polarUI(12, weight: .medium))
                         .foregroundStyle(Lumen.meter)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Text(readout)
                         .font(LumenType.readout(size: 11.5, weight: .medium))
@@ -184,6 +226,16 @@ struct LumenFader: View {
         .onHorizontalMoveCompat { nudge($0) }
     }
 
+    #if os(iOS)
+    private var trackBody: some View {
+        PolarTouchSlider(value: $value, range: range, tint: track.tint, ramp: track.ramp, quantize: quantized,
+                         onEditingChanged: { active in
+                             guard isEnabled else { return }
+                             editing = active
+                             onEditingChanged(active)
+                         })
+    }
+    #else
     private var trackBody: some View {
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
@@ -231,6 +283,7 @@ struct LumenFader: View {
         let ratio = min(1, max(0, Double(x / width)))
         value = quantized(range.lowerBound + ratio * span)
     }
+    #endif
 
     private func nudge(_ direction: Int) {
         guard isEnabled else { return }
@@ -279,7 +332,7 @@ private struct LumenRockerFace: View {
             HStack(spacing: 12) {
                 if showsLabel {
                     configuration.label
-                        .font(.system(size: 13))
+                        .font(.polarUI(13))
                         .foregroundStyle(Lumen.chalk)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -332,7 +385,7 @@ private struct LumenChipFace: View {
             configuration.isOn.toggle()
         } label: {
             configuration.label
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.polarUI(12, weight: .medium))
                 .foregroundStyle(configuration.isOn ? Lumen.stage : Lumen.meter)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)

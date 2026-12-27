@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-LumenDesk is a native SwiftUI smart-lighting controller for macOS 13+ and iOS 16+ that speaks the LIFX and Govee LAN protocols directly over UDP and Nanoleaf's local HTTP API (plus its UDP external-control stream) — local-first, with no user accounts, vendor SDKs or package managers (no SPM/CocoaPods). The exceptions are both recent and both for the dormant iLightShow client (see Architecture): Google's Brotli decoder, vendored as C source under `Vendor/brotli` (MIT), and that client's own calls to `api.ilightshow.app`, the only code that talks to anything past the LAN. One multiplatform `LumenDesk` app target builds for both platforms from the same scheme, alongside a `Brotli` static library and the macOS-only `LumenDeskTests` bundle.
+LumenDesk is a native SwiftUI smart-lighting controller for macOS 13+ and iOS 16+ that speaks the LIFX and Govee LAN protocols directly over UDP and Nanoleaf's local HTTP API (plus its UDP external-control stream) — local-first, with no user accounts, vendor SDKs or package managers (no SPM/CocoaPods). The exceptions are both recent and both for the dormant iLightShow client (see Architecture): Google's Brotli decoder, vendored as C source under `Vendor/brotli` (MIT), and that client's own calls to `api.ilightshow.app`, the only code that talks to anything past the LAN. One multiplatform `LumenDesk` app target builds for both platforms from the same scheme, alongside a `Brotli` static library, the macOS-only `LumenDeskTests` bundle and the iOS-only `LumenDeskUITests` bundle, which has a scheme of its own.
 
 ## Build and test commands
 
@@ -18,6 +18,10 @@ xcodebuild -project LumenDesk.xcodeproj -scheme LumenDesk -configuration Debug \
 # Run a single test class or test method
 #   append: -only-testing:LumenDeskTests/ScheduleEngineTests
 #   or:     -only-testing:LumenDeskTests/DomainTests/testSceneSerialization
+
+# Touch smoke tests, on an iPhone or iPad simulator
+xcodebuild -project LumenDesk.xcodeproj -scheme LumenDeskUITests \
+  -destination "platform=iOS Simulator,name=iPhone 16" test
 
 # Verify the iOS side still compiles
 xcodebuild -project LumenDesk.xcodeproj -scheme LumenDesk -configuration Debug \
@@ -33,6 +37,7 @@ CI (`build.yml`, one macOS job) runs, in order:
 - `scripts/check_music_controls_baseline.sh`, which **expects failure**: it copies `testMasterZeroAndLiveCeilingIncludeFlashes` and `testEveryRolePreservesSingleColorThemeAndZeroHoldsPalette` out of the current `MusicModeTests.swift` — by name, and by their position just before `testPaletteDoesNotJumpWhenTempoIsReacquired` — into a checkout of audited revision 3ceeec2, and passes only if both fail there. Its log therefore shows `TEST FAILED` with hundreds of failures on a green run. Renaming, reordering or deleting those three tests breaks this step.
 - `scripts/print_visual_review.py`, which checks the rendered captures.
 - `xcodebuild analyze` for macOS, then a generic iOS device build.
+- A parallel `iOS UI smoke tests` job runs the `LumenDeskUITests` scheme on the narrowest iPhone simulator the runner has. The tests set `LUMENDESK_UI_FIXTURE` (a storage ID, kept across a relaunch) and `LUMENDESK_UI_SCENARIO` (`fresh` or `bedroom`); `UITestFixture` (`#if DEBUG`) then builds a `LightManager` over simulated lights that answer, its own store and defaults, and no Bonjour or Keychain.
 - A parallel `Package iOS IPA` job runs `scripts/package_ios.sh` (Release, `generic/platform=iOS`, unsigned) and uploads `LumenDesk.ipa` as a workflow artifact.
 
 On Linux, where there is no Xcode, these checks still run locally:
@@ -88,6 +93,7 @@ There is no browser client, Node bridge, design prototype or GitHub Pages site: 
 |---|---|---|
 | `LumenDesk` (app, macOS + iOS) | everything under `LumenDesk/`, except `Resources/Fonts`, which is copied in as a folder resource | Bridging header `LumenDesk/BrotliBridge.h`; links `-lsqlite3`; depends on `Brotli` |
 | `Brotli` (static library) | `Vendor/brotli/c/common`, `dec` and `enc`, minus the two dictionary blobs and `static_init_lazy.cc` | C11. Production uses only the decoder; the encoder is reached from `#if DEBUG` code |
+| `LumenDeskUITests` (iOS UI-test bundle) | everything under `LumenDeskUITests/` | Its own scheme, so the `LumenDesk` scheme still tests on macOS alone |
 | `LumenDeskTests` (macOS unit-test bundle) | everything under `LumenDeskTests/` | Its own `BrotliBridge.h`; built for the scheme's test action only, so Run, Analyze and Archive don't build it |
 
 After adding, renaming or deleting a file, regenerate: `xcodegen generate` on macOS, or the Linux recipe under Build and test commands. Because the IDs are hashed from the project's structure, regenerating changes only the entries for the files that changed; any other change in the diff means a different XcodeGen version or a `project.yml` edit. Hand-editing is still possible (a `PBXFileReference`, a `PBXBuildFile`, a group child and a Sources-phase entry, with fresh 24-character hex IDs), but the next regeneration replaces those IDs.
@@ -98,10 +104,10 @@ Build settings live in `project.yml` only: anything set only in `project.pbxproj
 
 ### LightManager and extracted services
 
-`Services/LightManager.swift` (~2,200 lines, `@MainActor ObservableObject`, plus six extensions: `LightManager+Transports`, `+Nanoleaf`, `+Studios`, `+RoomsAndScenes`, `+MusicAndState`, `+LookDrafts`) is the single app-state hub, created once in `LumenDeskApp` and injected via `environmentObject`. All UI-facing state publishes through it, but domain logic is deliberately extracted into focused services that LightManager composes, taking injectable clocks/sleep functions so tests are deterministic. Most are UI-framework-free (`CommandCoordinator`, `ConfirmationCoordinator`, `ScheduleEngine`, `PersistenceStore` import no SwiftUI); the exceptions are `AudioReactiveSessionController`, itself an `ObservableObject` with `@Published` state that views observe directly, and `DemoWorkspaceController`, whose snapshots store SwiftUI `Color` values:
+`Services/LightManager.swift` (~2,200 lines, `@MainActor ObservableObject`, plus seven extensions: `LightManager+Transports`, `+Nanoleaf`, `+Studios`, `+RoomsAndScenes`, `+MusicAndState`, `+LookDrafts`, `+LiveShows`) is the single app-state hub, created once in `LumenDeskApp` and injected via `environmentObject`. All UI-facing state publishes through it, but domain logic is deliberately extracted into focused services that LightManager composes, taking injectable clocks/sleep functions so tests are deterministic. Most are UI-framework-free (`CommandCoordinator`, `ConfirmationCoordinator`, `ScheduleEngine`, `PersistenceStore` import no SwiftUI); the exceptions are `AudioReactiveSessionController`, itself an `ObservableObject` with `@Published` state that views observe directly, and `DemoWorkspaceController`, whose snapshots store SwiftUI `Color` values:
 
-- `CommandCoordinator` — vendor-neutral command lifecycle (`queued → sending → applied → confirmed / failed / timedOut / cancelled`), pending-device tracking, expected-vs-confirmed device state, debounce/timeout timing via an injectable `Timing`/`sleep`. Vendor clients only encode packets and transport them.
-- `ConfirmationCoordinator` — confirmation policy and the pending-request lifecycle; surfaced through the `managedActionConfirmations` modifier, applied in `RootView`, the macOS Settings scene and `MenuBarPopoverView`.
+- `CommandCoordinator` — vendor-neutral command lifecycle (`unobserved`, then `queued → sending → applied → confirmed / sent / failed / timedOut / cancelled`), pending-device tracking, expected-vs-confirmed device state, debounce/timeout timing via an injectable `Timing`/`sleep`. Vendor clients only encode packets and transport them. Only a **state reading that matches the current request, arriving after it was sent,** confirms it: discovery replies carry no state, a reply that beats the command out of the door proves nothing, and a light that answers again after a failure stays failed until it shows what was asked (`failedExpectations`). Layouts a light cannot report settle as `sent`. `checkConnection` asks for a reading and sends no change; `retryFailedChanges` re-sends, to the lights that failed and no others.
+- `ConfirmationCoordinator` — confirmation policy and the pending-request lifecycle; surfaced through the `managedActionConfirmations` modifier, applied in `RootView`, the macOS Settings scene, `MenuBarPopoverView` and **every sheet that can ask for one**: an alert attached to a view behind a sheet never appears, so the coordinator keeps a stack of presenters per window and only the front one presents.
 - `ScheduleEngine` — pure schedule evaluation returning `Decision` values (run/skipped/missed) for LightManager to apply; it never mutates devices or sends commands. Injectable `now` and `Calendar`. **Dormant in Direction A**: `LightManager.startScheduleTimer()` has no caller, no view edits schedules, and `PersistenceStore` strips room schedules, solar times and automation overrides on every load and save (see Persistence). Reviving schedules means changing all three together, not just calling the timer.
 - `DemoWorkspaceController` — owns the isolated demo workspace and the saved live workspace while Demo Mode (the **Sample Room** in the UI) is active, so demo devices never share mutable state with live ones.
 - `PersistenceStore` (`ApplicationPersistence` protocol) — structured state persistence, injectable as a test spy.
@@ -111,6 +117,14 @@ Build settings live in `project.yml` only: anything set only in `project.pbxproj
 A reading that differs from the last confirmed one with no LumenDesk command in flight becomes an `ExternalChange` (`Models/ExternalChange.swift`, Foundation-only) in `manager.externalChanges`: what the light reported before and after, when, and the evidence about the cause. Rules easy to break: the LAN protocols carry no sender, so nothing may name an app the light did not report; `before` and the restore point are fixed by the **first** differing reading, so `overrideExternalChange` ("Put it back") always returns to what LumenDesk last held; every transport handler takes `snapshot(device)` **before** folding a reading into the model and passes it to `markSeen(prior:)`; a send no reading confirms (segment and matrix layouts, timed-out commands) goes through `noteUnconfirmedSend`/`recordUnconfirmedSend` with the channels it can move, or the next poll reports LumenDesk's own command as changed elsewhere (a difference on any other channel is still reported); a `markSeen` call without `prior` (discovery, Luna zone replies) carries no state, so it must not raise or settle a change, advance `confirmedAt`, or use up the "had stopped answering" evidence; and an open change is reconciled against its `before` on every state reading, not only when consecutive readings differ.
 
 Effects are managed inside LightManager as `EffectRun`s: one animated effect per scope, several allowed concurrently as long as device sets don't overlap, each holding a snapshot for restore-on-stop.
+
+LightManager reaches LIFX and Govee only through `LIFXCommanding`/`GoveeCommanding` (`Services/LightTransports.swift`), opened by an injectable `LightTransportFactory` in `start`. Tests substitute recording transports there (`LightRig` in the test target) and assert exact recipients.
+
+Who a control acts on is a `RoomTarget`: `.wholeRoom` or `.lights(ids)`, where an empty set is an explicit none. Nothing may turn one into the other. A saved light that discovery has not found is a `MissingFixture` drawn from `knownFixtures`, never dropped from its room or counted as confirmed.
+
+**Previews** (`LightManager+LookDrafts`): one runs at a time and belongs to a `LookPreviewOwner`. Only its owner may end it, through `endPreview(ownedBy:)`. Any other change to a light calls `supersedePreview`, after which the preview has no claim on that light. A preview with no light to show it on does not start.
+
+**Saving**: anything reported as saved goes through `commitDurably`, which writes first and publishes only once storage has it. `persistApplicationState()` is best-effort, for state nobody is told was saved. The composer's draft is a `LookComposition` and setup's is a `RoomSetupDraft`: plain values that touch no light and no saved state until they are committed.
 
 ### Vendor transport
 
@@ -122,6 +136,8 @@ Effects are managed inside LightManager as `EffectRun`s: one animated effect per
 - `Services/Nanoleaf/` — Shapes over the documented local HTTP API (port 16021, Keychain pairing). `NanoleafClient` runs one ordered, coalescing lane per controller, the `GET /events` stream, and the external-control v2 UDP stream (port 60222, paced to 10 Hz, owner-scoped). `NanoleafLayout`/`NanoleafTopologyParser` parse layouts strictly by controller + panel ID; `NanoleafGeometry` draws from shape type (never the deprecated `sideLength`) and holds the one clockwise wall transform used for drawing, hit testing, numbering, themes, effects and Music Mode. `NanoleafShapesController` owns walls, output claims (design, preview, stream), editing sessions and the Demo Mode simulated wall. Rules easy to break: orientation and designs count only once a reading taken **after** the write confirms them (`awaitingWrite`); master brightness is a multiplier, so static designs carry each panel's level in RGB and streams hold master brightness at full and restore it; LumenDesk never deletes controller scenes and asks before replacing one; test vectors come from Nanoleaf's documentation or Hyperion, never from the encoder under test. The original Aurora (Light Panels, `NL22`) rides the same code as a second `NanoleafProductFamily`: `shapeType` 0 is a paintable 150-unit triangle under the same vertex convention, there is no controller entry or touch, and live output is external control **v1** (one-byte IDs, port taken from the activation reply, frames still sent to the paired address) instead of v2 on 60222. The Essentials Wi-Fi bulb (`NL75`, matched by model prefix) is the third family: a single emitter with no panels, geometry, touch or stream, driven entirely through `state`, with `streamProtocol` `nil` so it can never open a panel stream. It opens its own colour page (`LightPageModel.nanoleafEssentials`), not the wall editor.
 
 LIFX and Govee clients report discovery and state through delegate protocols back to LightManager; `NanoleafClient` reports through closures (`onUpdate`, `onEvent`, `onStreamStatus` and others) that LightManager sets. The device model (`Models/LightDevice.swift`) is brand-agnostic; device IDs are vendor-prefixed strings (`lifx:…`, `govee:…`, `nanoleaf:…`).
+
+Nothing opens a socket or searches until `findLights()`, or `resumeWorkspace()` for someone who has asked before or has rooms (`canSearchUnasked`), because the first search raises the Local Network prompt. What a search may claim is `DiscoveryOutcome`; silence is `nothingAnswered`, and `permissionDenied` needs the system's own policy error.
 
 Discovery never relies on a single broadcast. `LocalSubnet` (in `UDPSocket.swift`) enumerates every usable IPv4 interface from `getifaddrs` — netmask included, tunnels and Apple's peer-to-peer radios excluded — and `UDPSocket.probeSubnets` aims one pass at each interface's subnet-directed broadcast, the limited broadcast, and every host on those subnets, on **both** platforms. Limited broadcast and unpinned multicast follow the default route, which on a machine holding a VPN route is the wrong interface; Govee multicast is therefore sent and joined per interface via `IP_MULTICAST_IF`/`ip_mreq`. The broadcast targets are sent over several spaced rounds because Wi-Fi carries broadcast unacknowledged at the lowest basic rate and a bulb in power save drops it; the unicast sweep is paced in bursts (a tight 253-packet burst returns `ENOBUFS` while ARP resolves) and runs twice with an ARP-warming gap. `LightManager.scanWindow` must stay longer than all of that combined. Each pass returns a `DiscoveryProbeReport`, which is what lets the diagnostics card separate "nothing answered" from "nothing left the machine" — don't reintroduce a `try?` on a discovery send. The report counts `datagramsSent`, `addressesUnoccupied` and `datagramsFailed` **separately**: `EHOSTUNREACH`/`EHOSTDOWN` on a directly-connected subnet is ARP giving up, so it means "no device at that address" and is most of any sweep — folding it into failures made a healthy scan accuse the user's VPN. `ENETUNREACH` stays a failure on purpose.
 
@@ -151,7 +167,7 @@ Every catalog theme is also a Music Mode palette (`LightingTheme.musicPalette`, 
 
 Every load **and** save passes through `migratedAndNormalized`, which, because Direction A makes no unattended guarantee, empties room `schedules`, resets `solarPreferences`, and clears `automationOverrides` and `activityEvents`. Those fields still decode, so they survive only in the preserved legacy JSON; nothing written to them reaches disk. In particular `logActivity` history is session-only.
 
-Lightweight view preferences stay in `UserDefaults`/`@AppStorage` at their call sites, keyed through `AppPreferenceKey` (`Models/UXEnhancements.swift`) or literals like `LumenDesk.hasOnboarded.v1`. Decoding is tolerant by convention: every field decodes with `(try? container.decode(...)) ?? default` so older archives and exports never fail, and Nanoleaf collections decode entry by entry through `LossyDictionary`/`LossyArray` (`Services/LossyCodable.swift`) so one damaged design doesn't drop the rest. When adding persisted state, add the property, its `CodingKey`, and a tolerant decode line; bump `currentSchemaVersion` when semantics change, and put any rewrite of older state in `migratedAndNormalized`.
+Lightweight view preferences stay in `UserDefaults`/`@AppStorage` at their call sites, keyed through `AppPreferenceKey` (`Models/UXEnhancements.swift`) or literals like `LumenDesk.hasOnboarded.v1`. Decoding is tolerant by convention: every field decodes with `(try? container.decode(...)) ?? default` so older archives and exports never fail, and Nanoleaf collections decode entry by entry through `LossyDictionary`/`LossyArray` (`Services/LossyCodable.swift`) so one damaged design doesn't drop the rest. Unapplied painter drafts (`goveeSegmentDrafts`, `lifxMatrixDrafts`), `knownFixtures` and `recentlyDeleted` are local only; `roomMusicPresets` is also exported. When adding persisted state, add the property, its `CodingKey`, and a tolerant decode line; bump `currentSchemaVersion` when semantics change, and put any rewrite of older state in `migratedAndNormalized`.
 
 Backup and restore (macOS app menu, and Settings › Backup on both platforms) does **not** reuse `PersistedApplicationState`: it goes through the separate `ConfigurationArchive` struct in the same file, whose fields are mapped by hand in `exportConfiguration(from:)` and `importingConfiguration(from:into:)`. A property added only to `PersistedApplicationState` persists locally but silently drops out of exported configurations — exportable values must also be added to `ConfigurationArchive` (as optionals, so configurations exported by older versions still import) and to both mappings.
 
@@ -160,6 +176,8 @@ Backup and restore (macOS app menu, and Settings › Backup on both platforms) d
 Flow: `AudioCaptureService` (ScreenCaptureKit system audio on macOS, AVAudioEngine microphone on iOS) → `MusicFeatureAnalyzer` (FFT features) → `AudioReactiveSessionController` (one render clock, non-overlapping scope sessions) → `MusicChoreographyEngine` (features + `MusicModeConfiguration` + `FixtureTopology` → vendor-neutral `MusicLightingFrame`) → `MusicLightingRenderer` (latest-frame-per-fixture coalescing, independent per-transport rate ceilings) → LightManager (existing scope/conflict/undo/restore rules). Invariants:
 
 - The catalog identifier remains `music-pulse` for saved-state compatibility.
+- A response belongs to a room (`musicPreset(for:)`/`setMusicPreset(_:for:)`); timing, playback following and flash safety stay app-wide and a preset can never loosen them. Rooms share one source.
+- A running show remembers its source as a `LiveShow`. The Sample Room and iOS backgrounding stop it properly and bring back that source or nothing; no path may fall back to the microphone. Behind the screen on iOS every show stops, restores, and waits to be resumed by choice.
 - Live frames never emit persistent `ptReal` writes — RGBIC devices get the volatile razer stream only.
 - Photosensitivity-safe mode is on by default; `FlashSafetyLimiter` enforces a non-configurable hard ceiling of 3 flashes/second that no code path may bypass. Reduced Motion also disables flashes.
 - `BeatTracker.beatsPerBar` stays 4. Metre detection is an overlay (`MetreTracker` in the same file) so existing downbeat tests keep passing.
@@ -178,18 +196,24 @@ Flow: `AudioCaptureService` (ScreenCaptureKit system audio on macOS, AVAudioEngi
 `RootView` (in `LumenDeskApp.swift`) always shows `RoomCanvasShellView`; on a
 first run (`LumenDesk.hasOnboarded.v1` unset) the shell opens Add lights
 immediately instead of a separate onboarding screen. `Views/RoomCanvasView.swift`
-holds the shell: one `NavigationSplitView` on both platforms (it collapses to a
-stack on iPhone) with a room sidebar (`RoomCanvasSidebar`) and a detail column
-showing a light page (`Views/LightPages/LightPageView.swift`, chosen per model by
-`LightPageModel`), the selected room's workspace (`RoomCanvasWorkspace`, the Room
-Stage built on `DirectionARoomField`), or `RoomCanvasEmptyState`.
-`RoomCanvasSessionStore` remembers only where the person is looking and which
-sheet or tool is open; fixture state stays in `LightManager`. Feature screens
-are sheets from the shell: `LookComposerView`, `AddOrRepairRoomView` (Add lights,
-in `RoomCanvasSettingsView.swift`), `RoomLiveView` (Live / Music Mode),
-`RoomCanvasSettingsView` and `LooksLibraryView` (in `PolarScreens.swift`).
-Segment Studio (`GoveeSegmentEditorView`), the Luna editor and the Nanoleaf
-Shapes studio open from light pages. macOS adds the Settings scene (⌘,, the
+holds the shell. Where the horizontal size class is compact (iPhone, narrow iPad
+windows) it is a `NavigationStack` driven by `RoomCanvasSessionStore.compactPath`;
+elsewhere, a `NavigationSplitView`. A collapsed split view only moves on through
+a selection it owns, which is why the two are separate. Both read the same
+`selectedRoomID` and `editorDeviceID`, and every way into a room goes through
+`session.select`. The detail is a light page (`Views/LightPages/LightPageView.swift`,
+chosen per model by `LightPageModel`), the selected room's workspace
+(`RoomCanvasWorkspace`, the Room Stage built on `DirectionARoomField`), or
+`RoomCanvasEmptyState`. `Views/RoomCanvas/` holds the session store, status and the
+pinned controls. The session remembers only where the person is looking, who the
+controls target and which sheet or tool is open; fixture state stays in
+`LightManager`. Feature screens are sheets from the shell: `LookComposerView`,
+`AddOrRepairRoomView` (Add lights, in `AddLightsView.swift`), `RoomLiveView` (Live /
+Music Mode), `RoomStatusView`, `RoomCanvasSettingsView` (a list on iOS, tabs on
+macOS) and `LooksLibraryView` (in `PolarScreens.swift`). Segment Studio
+(`GoveeSegmentEditorView`), the Luna editor and the Nanoleaf Shapes studio open from
+light pages and share `LightDraftBar`: Apply is the only thing that sends, and
+leaving keeps a draft. macOS adds the Settings scene (⌘,, the
 same `RoomCanvasSettingsView` with toolbar tabs), a `MenuBarExtra`
 (`MenuBarPopoverView`), and menu commands that reach the window through
 `LumenCommandBus` notifications (`LumenCommands.swift`). Region editors use
@@ -207,11 +231,19 @@ use `Polar` directly. `DesignControls.swift` holds faders and validated
 exact-value rows (`SpectrumValueRow`, a name left over from the previous
 "Spectrum Studio" system). Use native menus, fields, sheets and colour pickers.
 
+Touch rules: controls need `PolarTouch.minimum` (44 on iOS, 0 on macOS) of touchable
+space; white text goes on `Polar.accentFill`, never `Polar.accent` (3.2:1); the
+`polar*` fonts map to text styles on iOS so they scale, so don't add fixed
+`.system(size:)` text or fixed row heights; faders and dials use the system slider on
+iOS (`PolarTouchSlider`), because a drag with no minimum distance fights the page's
+scroll; tool rows use `PolarToolRow`, which wraps; tooltips naming keys or clicks use
+`desktopHelp`, since iOS reads `help` aloud. Keep one vertical scroll per page.
+
 
 ## Conventions and invariants
 
 - **Scope guard for UI work**: visual refactors must not change LAN protocols, discovery, scheduling semantics, scene persistence, held-segment-layout behavior, or command transport. Keep behavioral changes separately testable from presentation changes.
 - **Volatile vs. durable segment state**: live preview (razer) is intentionally volatile — closing Segment Studio without applying is a true cancel. Only Apply writes durable state. Devices whose firmware has no static segment write (string, curtain and permanent outdoor lights: every `GoveeSegmentProfile` with `appliesViaStream`; the H60B0 Uplighter is not one, since its zones go out as section commands) get their layouts *held* through the razer stream by LumenDesk and re-applied every 30 s, on reconnect, and on power-on — don't "fix" that re-apply loop away. The hold covers only layouts LumenDesk put on the light during the current run (`streamHoldIDs`): opening the app must leave every light as it finds it, so a layout an earlier run held is marked not on display at first discovery (`releaseStreamHoldFromEarlierRun`) and is never re-sent until the user applies it again.
-- **Tests** (XCTest, `@testable import LumenDesk`): mirror the existing style — inject `now`/`sleep`/`calendar` instead of sleeping, generate PCM buffers or deterministic feature snapshots for audio paths, and test protocol encoders byte-for-byte (`ProtocolTests`). Coordinator-level behavior (command lifecycle, confirmation, schedules, persistence migration, demo isolation) is where coverage lives; there is no XCUITest target. Opt-in AppKit-hosted production view captures live in RoomPlanningTests.
+- **Tests** (XCTest, `@testable import LumenDesk`): mirror the existing style — inject `now`/`sleep`/`calendar` instead of sleeping, generate PCM buffers or deterministic feature snapshots for audio paths, and test protocol encoders byte-for-byte (`ProtocolTests`). Coordinator-level behavior (command lifecycle, confirmation, schedules, persistence migration, demo isolation) is where coverage lives; `LumenDeskUITests` covers only the everyday touch path, over `UITestFixture`. Opt-in AppKit-hosted production view captures live in RoomPlanningTests.
 - Debug builds set `REGISTER_WITH_LAUNCH_SERVICES=NO` on macOS so temporary DerivedData builds don't become candidates for the Screen Recording permission relaunch; Music Mode re-registers the running bundle before requesting access. Keep this when touching `project.yml`.
 - `README.md` is the detailed user-facing feature reference — update it when behavior, shortcuts, or supported devices change.

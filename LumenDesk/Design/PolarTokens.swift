@@ -34,8 +34,13 @@ enum Polar {
     static let meter = Color(hex: 0xA3B6CE)
 
     // Action and identity.
-    /// Primary actions and focus.
+    /// Focus, tints and accent text. Too light to carry white text (3.2:1),
+    /// so filled actions use `accentFill`.
     static let accent = Color(hex: 0x4F8CFF)
+    /// The accent as a fill under white text: 4.8:1, and more when pressed.
+    static let accentFill = Color(hex: 0x2E6BE6)
+    /// The fill under a destructive action's `attention` text, 5.7:1.
+    static let attentionFill = Color(hex: 0x291620)
     /// Secondary accent and the success glow.
     static let mint = Color(hex: 0x2EE6A6)
     /// Selection ring.
@@ -77,6 +82,16 @@ enum PolarSpacing {
     static let page: CGFloat = 20
 }
 
+/// Touch sizes. Zero on the desktop, where a pointer needs no padding and rows
+/// keep their own density.
+enum PolarTouch {
+    #if os(iOS)
+    static let minimum: CGFloat = 44
+    #else
+    static let minimum: CGFloat = 0
+    #endif
+}
+
 extension Color {
     static let polarStage = Polar.stage
     static let polarDeck = Polar.deck
@@ -96,19 +111,48 @@ extension Color {
 extension Font {
     /// SF Pro Rounded — titles, room names, light names.
     static func polarDisplay(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .rounded)
+        polar(size, weight: weight, design: .rounded)
     }
 
     /// SF Pro Text — body, labels, chrome.
     static func polarUI(_ size: CGFloat = 13, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .default)
+        polar(size, weight: weight, design: .default)
     }
 
     /// SF Mono — Kelvin, percentages, zone and segment numbers.
     static func polarMono(_ size: CGFloat = 12, weight: Font.Weight = .medium) -> Font {
-        .system(size: size, weight: weight, design: .monospaced)
+        polar(size, weight: weight, design: .monospaced)
     }
 
     /// Small uppercase section captions ("ROOMS", "SELECTION").
-    static let polarCaption: Font = .system(size: 11, weight: .semibold, design: .default)
+    static var polarCaption: Font { polarUI(11, weight: .semibold) }
+
+    /// On the desktop the size is exact. On iOS it picks the text style drawn
+    /// at that size by default, so everything follows the text size chosen in
+    /// Settings.
+    private static func polar(_ size: CGFloat, weight: Font.Weight, design: Font.Design) -> Font {
+        #if os(iOS)
+        return .system(TextStyle.polar(nearest: size), design: design).weight(weight)
+        #else
+        return .system(size: size, weight: weight, design: design)
+        #endif
+    }
+}
+
+extension Font.TextStyle {
+    /// The text style whose default size is closest to `size`.
+    static func polar(nearest size: CGFloat) -> Font.TextStyle {
+        switch size {
+        case ..<11.5: return .caption2     // 11
+        case ..<12.5: return .caption      // 12
+        case ..<14: return .footnote       // 13
+        case ..<15.5: return .subheadline  // 15
+        case ..<16.5: return .callout      // 16
+        case ..<18.5: return .body         // 17
+        case ..<21: return .title3         // 20
+        case ..<25: return .title2         // 22
+        case ..<31: return .title          // 28
+        default: return .largeTitle        // 34
+        }
+    }
 }

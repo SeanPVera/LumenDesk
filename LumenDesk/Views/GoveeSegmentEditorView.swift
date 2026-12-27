@@ -4,9 +4,11 @@ import SwiftUI
 /// expose paintable segments; fixed fixtures such as H60B0 expose their named
 /// physical lighting zones.
 ///
-/// Editing streams live to the light over the razer LAN command (volatile, so
-/// closing without applying is a true cancel). Apply either writes a static
-/// device layout or holds the frame through streaming, depending on the model.
+/// With Preview on, editing streams to the light over the razer LAN command.
+/// That stream is volatile, so leaving without applying is a true cancel: the
+/// light goes back and the draft is kept for next time. Apply either writes a
+/// static device layout or holds the frame through streaming, depending on
+/// the model. Nothing but Apply installs a layout.
 struct GoveeSegmentEditorView: View {
     @EnvironmentObject var manager: LightManager
     @Environment(\.dismiss) private var dismiss
@@ -84,16 +86,7 @@ struct GoveeSegmentEditorView: View {
             // A workspace switch may already have replaced the device objects.
             guard loaded, manager.devices.contains(where: { $0 === device }) else { return }
             loaded = false
-            // A show can take ownership while this editor is mounted. Its
-            // stream uses the same transport; leaving must not shut it down.
-            if manager.animatingEffect(for: device.id) == nil {
-                if onDraftChange == nil, let openingState, draft != openingState {
-                    manager.applySegments(device, state: draft)
-                } else {
-                    manager.endSegmentPreview(device)
-                    manager.storeSegmentState(draft, for: device)
-                }
-            }
+            manager.closeSegmentStudio(for: device, draft: draft)
             onDraftChange?(draft == openingState ? nil : draft)
         }
     }
@@ -119,7 +112,7 @@ struct GoveeSegmentEditorView: View {
             if limitsZones { zonePowerSection }
             selectionToolbar
             exactSegmentValues
-            DisclosureGroup("Hardware & live preview") { setupSection.padding(.top, 12) }
+            DisclosureGroup("Hardware") { setupSection.padding(.top, 12) }
         }
     }
 
@@ -143,21 +136,19 @@ struct GoveeSegmentEditorView: View {
             } else {
                 Text("RGB is the held color. Intensity is 1–100%; power applies separately.")
                     .font(.caption).foregroundStyle(Lumen.meter)
-                ScrollView(.vertical) {
-                    VStack(spacing: 0) {
-                        ForEach(indices, id: \.self) { index in
-                            SpectrumValueRow(name: "\(unitName.capitalized) \(index + 1)", color: draft.colors[index].color,
-                                             intensity: Binding(get: { draft.colors[index].brightness }, set: { value in
-                                updateDraft { $0.colors[index].brightness = value }
-                            }), intensityRange: 0.01...1, state: draft.colors[index].isOn ? "Draft" : "Off") { color in
-                                updateDraft { state in
-                                    let old = state.colors[index]
-                                    state.colors[index] = GoveeSegmentColor(color: color, brightness: old.brightness, isOn: old.isOn)
-                                }
+                ExactValuesList(count: indices.count) {
+                    ForEach(indices, id: \.self) { index in
+                        SpectrumValueRow(name: "\(unitName.capitalized) \(index + 1)", color: draft.colors[index].color,
+                                         intensity: Binding(get: { draft.colors[index].brightness }, set: { value in
+                            updateDraft { $0.colors[index].brightness = value }
+                        }), intensityRange: 0.01...1, state: draft.colors[index].isOn ? "Draft" : "Off") { color in
+                            updateDraft { state in
+                                let old = state.colors[index]
+                                state.colors[index] = GoveeSegmentColor(color: color, brightness: old.brightness, isOn: old.isOn)
                             }
                         }
                     }
-                }.frame(height: min(250, CGFloat(indices.count) * 54))
+                }
             }
         }
     }
@@ -170,7 +161,7 @@ struct GoveeSegmentEditorView: View {
                 .font(.polarDisplay(embedded ? 16 : 19))
                 .foregroundStyle(Polar.chalk)
             Spacer()
-            if !embedded { Button("Close preview") { dismiss() }.keyboardShortcut(.cancelAction) }
+            if !embedded { Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
     }
 
@@ -225,10 +216,10 @@ struct GoveeSegmentEditorView: View {
             uplighterZoneView
         } else if isStringLights {
             stringLightView
-        } else if isCurtain {
+        } else if isCurtain, columnsFit {
             curtainColumnView
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 38), spacing: 4)], spacing: 4) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: max(38, PolarTouch.minimum)), spacing: 4)], spacing: 4) {
                 ForEach(0..<max(1, draft.segmentCount), id: \.self) { index in
                     segmentCell(index: index, width: 0)
                 }
@@ -250,8 +241,27 @@ struct GoveeSegmentEditorView: View {
         }
     }
 
+    /// The width a row of numbered units has. Unknown outside a light page.
+    private var stripWidth: CGFloat? {
+        guard embedded else { return nil }
+        let inner = embeddedWidth - PolarSpacing.md * 2
+        return embeddedWidth >= 820 ? inner - 338 : inner
+    }
+
+    /// How many units fit on one line at a touchable size. No limit on the
+    /// desktop, where a pointer can hit a narrow column.
+    private var unitsPerLine: Int? {
+        guard PolarTouch.minimum > 0, let stripWidth else { return nil }
+        return max(1, Int((stripWidth + 4) / (PolarTouch.minimum + 4)))
+    }
+
+    /// A curtain is drawn as one line of columns only while each can be
+    /// touched; narrower than that, its columns wrap like any other strip.
+    private var columnsFit: Bool { unitsPerLine.map { $0 >= draft.segmentCount } ?? true }
+
     private var stringLightRows: [[Int]] {
-        let rowCapacity = profile.stringLightStyle?.unitsPerEditorRow ?? 15
+        let style = profile.stringLightStyle?.unitsPerEditorRow ?? 15
+        let rowCapacity = min(style, unitsPerLine ?? style)
         return stride(from: 0, to: draft.segmentCount, by: rowCapacity).enumerated().map { row, start in
             let indexes = Array(start..<min(start + rowCapacity, draft.segmentCount))
             return row.isMultiple(of: 2) ? indexes : Array(indexes.reversed())
@@ -341,7 +351,7 @@ struct GoveeSegmentEditorView: View {
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: uplighterZoneIcon(index))
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.polarUI(18, weight: .semibold))
                             .foregroundStyle(isLit ? heldColor(at: index) : Color.secondary)
                             .frame(width: 32, height: 32)
                             .background(heldColor(at: index).opacity(isLit ? 0.16 : 0.05), in: Circle())
@@ -630,7 +640,7 @@ struct GoveeSegmentEditorView: View {
     // MARK: - Selection tools
 
     private var selectionToolbar: some View {
-        HStack(spacing: 8) {
+        PolarToolRow {
             if limitsZones {
                 // Next to the per-zone power switches, these need to read as
                 // painting selection rather than as more on/off controls.
@@ -647,7 +657,9 @@ struct GoveeSegmentEditorView: View {
                 }
             }
             .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+            #if os(macOS)
             Spacer()
+            #endif
             if !isUplighter {
                 Button {
                     rotate(by: 1)
@@ -674,7 +686,7 @@ struct GoveeSegmentEditorView: View {
 
     private var paintSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: max(34, PolarTouch.minimum)), spacing: 8)], spacing: 8) {
                 ForEach(FixtureColorSwatches.values, id: \.label) { swatch in
                     paintSwatch(swatch.color, help: swatch.label, label: "Paint \(swatch.label)")
                 }
@@ -683,29 +695,31 @@ struct GoveeSegmentEditorView: View {
                                 label: "Paint recent color \(recent.name)")
                 }
                 ColorPicker("", selection: $paintColor, supportsOpacity: false)
-                    .polarColorWell(paintColor, width: 30, height: 30)
+                    .polarColorWell(paintColor, width: max(30, PolarTouch.minimum), height: max(30, PolarTouch.minimum))
                     .onChange(of: paintColor) { newValue in paintTargets(with: newValue) }
                     .accessibilityLabel("Paint color")
                     .disabled(targetIndexes.isEmpty)
             }
             if targetIndexes.isEmpty {
-                Text("Pick \(unitName)s on the left first, or press All.")
-                    .font(.polarUI(11))
+                Text("Pick \(unitName)s first, or press All.")
+                    .font(.polarUI(12))
                     .foregroundStyle(Polar.meter)
             }
             if let whites = profile.segmentWhiteRange {
                 whitePointRow(whites)
             }
-            HStack(spacing: 10) {
+            PolarToolRow(spacing: 10) {
                 Button("Blend across selection", action: blendAcrossSelection)
                     .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                     .disabled(targetIndexes.count < 2)
                     .help("Fades from the paint color to the end color across the selected \(unitName)s")
                 ColorPicker("", selection: $blendEndColor, supportsOpacity: false)
-                    .polarColorWell(blendEndColor)
+                    .polarColorWell(blendEndColor, width: max(34, PolarTouch.minimum), height: max(22, PolarTouch.minimum))
                     .accessibilityLabel("Blend end color")
-                Text("\u{2192} end color").font(.polarUI(11)).foregroundStyle(Polar.meter)
+                Text("\u{2192} end color").font(.polarUI(12)).foregroundStyle(Polar.meter)
+                #if os(macOS)
                 Spacer(minLength: 0)
+                #endif
             }
             if paintingOnlyDarkZones {
                 Label("Everything you're painting is switched off, so the light won't change until you switch a \(unitName) on.",
@@ -739,7 +753,8 @@ struct GoveeSegmentEditorView: View {
                                 .font(.polarMono(9))
                                 .foregroundStyle(Polar.meter)
                         }
-                        .frame(width: 38)
+                        .frame(width: max(38, PolarTouch.minimum))
+                        .frame(minHeight: PolarTouch.minimum)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(PolarSwatchButtonStyle())
@@ -772,7 +787,7 @@ struct GoveeSegmentEditorView: View {
                 .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
                 .overlay(Circle().stroke(paintColor == color ? Polar.select : Color.clear, lineWidth: 2).padding(-4))
                 .frame(width: 26, height: 26)
-                .frame(width: 34, height: 34)
+                .frame(width: max(34, PolarTouch.minimum), height: max(34, PolarTouch.minimum))
                 .contentShape(Circle())
         }
         .buttonStyle(PolarSwatchButtonStyle())
@@ -795,7 +810,7 @@ struct GoveeSegmentEditorView: View {
             range: 0.05...1,
             track: .tint(paintColor),
             onEditingChanged: { editing in
-                if !editing { manager.storeSegmentState(draft, for: device) }
+                if !editing { manager.storeSegmentDraft(draft, for: device) }
             }
         )
         .accessibilityLabel("Brightness for selected \(unitName)s")
@@ -824,7 +839,7 @@ struct GoveeSegmentEditorView: View {
                     savingPreset.toggle()
                     presetName = ""
                 }
-                .controlSize(.small)
+                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
             }
             if savingPreset {
                 HStack {
@@ -832,6 +847,7 @@ struct GoveeSegmentEditorView: View {
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(savePreset)
                     Button("Save", action: savePreset)
+                        .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
                         .disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -859,7 +875,7 @@ struct GoveeSegmentEditorView: View {
                 HStack(spacing: 3) {
                     if custom {
                         Image(systemName: "person.fill")
-                            .font(.system(size: 7))
+                            .font(.polarUI(9))
                             .foregroundStyle(Lumen.meter)
                             .accessibilityHidden(true)
                     }
@@ -903,7 +919,7 @@ struct GoveeSegmentEditorView: View {
                         Button("Reset to \(detected.defaultSegmentCount)") {
                             segmentCountBinding.wrappedValue = detected.defaultSegmentCount
                         }
-                        .controlSize(.small)
+                        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                     }
                     Spacer()
                 }
@@ -911,16 +927,6 @@ struct GoveeSegmentEditorView: View {
                     .font(.caption2)
                     .foregroundStyle(Lumen.meter)
             }
-            Toggle("Live preview on the light while editing", isOn: $livePreview)
-                .toggleStyle(LumenRockerStyle())
-                .disabled(manager.isDemoMode || profile.usesUplighterSections)
-                .onChange(of: livePreview) { enabled in
-                    if enabled {
-                        manager.previewSegments(device, state: draft)
-                    } else {
-                        manager.endSegmentPreview(device)
-                    }
-                }
         }
     }
 
@@ -953,27 +959,47 @@ struct GoveeSegmentEditorView: View {
     // MARK: - Footer
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                Text(profile.usesUplighterSections
-                     ? "Apply writes each zone with the lamp's own section command (ripple, side ring, down light). There's no live preview for this lamp, and the down light takes white only."
-                     : profile.appliesViaStream
-                     ? "This light family can't store the edited layout in its own firmware, so Apply holds it from LumenDesk and restores it automatically while LumenDesk is running."
-                     : "Live preview is temporary. Apply pauses the preview and writes the layout to the light so it survives power cycles; editing again resumes the preview.")
-                    .font(.polarUI(11))
-                    .foregroundStyle(Polar.meter)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                Spacer()
-                Button("Revert") { revert() }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet))
-                    .disabled(openingState == nil || openingState == draft)
-                Button("Apply to light") { applyToLight() }
-                    .buttonStyle(PolarButtonStyle(kind: .prominent))
-                }
+            if !profile.usesUplighterSections {
+                Toggle("Preview on the light as I edit", isOn: $livePreview)
+                    .toggleStyle(LumenRockerStyle())
+                    .disabled(manager.isDemoMode || !device.isOn)
+                    .onChange(of: livePreview) { enabled in
+                        if enabled, hasDraft {
+                            manager.previewSegments(device, state: draft)
+                        } else if !enabled {
+                            manager.endSegmentPreview(device)
+                        }
+                    }
             }
+            LightDraftBar(
+                hasDraft: hasDraft,
+                canApply: hasDraft || manager.activeSegmentState(for: device.id) == nil,
+                applyTitle: "Apply to light",
+                note: applyNote,
+                apply: applyToLight,
+                discard: discardDraft
+            )
         }
+    }
+
+    private var hasDraft: Bool {
+        guard let openingState else { return false }
+        return !draft.paintsSameLayout(as: openingState)
+    }
+
+    private var applyNote: String {
+        if profile.usesUplighterSections {
+            return "Apply writes each zone with the lamp\u{2019}s own section command (ripple, side ring, down light). There\u{2019}s no live preview for this lamp, and the down light takes white only."
+        }
+        var note = profile.appliesViaStream
+            ? "This light can\u{2019}t store a layout itself, so after Apply LumenDesk holds it on the light while the app is running."
+            : "Apply writes the layout to the light, where it survives a power cycle."
+        if !device.isOn, !manager.isDemoMode {
+            note += " The light is off: nothing is previewed on it, and Apply turns it on."
+        }
+        return note
     }
 
     // MARK: - Bindings
@@ -1031,7 +1057,8 @@ struct GoveeSegmentEditorView: View {
         let requested = state.poweredSegments
         state = profile.enforcingZoneLimit(state)
         openingState = state
-        draft = initialDraft.map { profile.enforcingZoneLimit(profile.normalizedEditorState($0)) } ?? state
+        draft = (initialDraft ?? manager.segmentDraft(for: device))
+            .map { profile.enforcingZoneLimit(profile.normalizedEditorState($0)) } ?? state
         let trimmed = requested.filter { !state.colors[$0].isOn }
         zoneLimitNote = trimmed.isEmpty
             ? nil
@@ -1079,7 +1106,7 @@ struct GoveeSegmentEditorView: View {
         guard loaded, manager.animatingEffect(for: device.id) == nil else { return }
         mutate(&draft)
         if livePreview { manager.previewSegments(device, state: draft) }
-        if persist { manager.storeSegmentState(draft, for: device) }
+        if persist { manager.storeSegmentDraft(draft, for: device) }
     }
 
     /// Painting changes the color a segment holds, never whether the fixture
@@ -1154,16 +1181,19 @@ struct GoveeSegmentEditorView: View {
         presetName = ""
     }
 
-    private func revert() {
+    private func discardDraft() {
         guard let openingState else { return }
-        updateDraft { $0 = openingState }
+        // Not a preview of the old layout: the overlay comes down, so the
+        // light goes back to exactly what it was showing.
+        draft = openingState
+        manager.closeSegmentStudio(for: device, draft: openingState)
         selection = []
         zoneActivationOrder = openingState.poweredSegments.reversed()
         zoneLimitNote = nil
     }
 
     private func applyToLight() {
-        manager.applySegments(device, state: draft)
+        manager.applySegmentDraft(draft, to: device)
         openingState = draft
     }
 }

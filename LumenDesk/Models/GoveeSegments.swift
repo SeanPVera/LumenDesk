@@ -418,6 +418,12 @@ struct GoveeSegmentState: Codable, Equatable {
     /// True when the layout would leave the fixture completely dark.
     var isFullyDark: Bool { !colors.isEmpty && poweredCount == 0 }
 
+    /// Whether both layouts paint the light identically. `isActive` is
+    /// bookkeeping about who is showing, not part of the picture.
+    func paintsSameLayout(as other: GoveeSegmentState) -> Bool {
+        colors == other.colors && gradient == other.gradient && rippleFlow == other.rippleFlow
+    }
+
     /// Switches one segment on or off, keeping the color it is holding.
     mutating func setPower(_ on: Bool, at index: Int) {
         guard colors.indices.contains(index) else { return }

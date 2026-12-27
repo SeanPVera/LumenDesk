@@ -43,11 +43,23 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .debugLog: return "ladybug"
         }
     }
+
+    /// What is behind it, for the list on iOS.
+    var detail: String {
+        switch self {
+        case .general: return "Confirmations and motion"
+        case .livePrivacy: return "How Live listens"
+        case .backup: return "Back up, restore, recently deleted"
+        case .sampleRoom: return "Simulated lights to try things on"
+        case .network: return "Find lights, pair Nanoleaf"
+        case .debugLog: return "What LumenDesk did this session"
+        }
+    }
 }
 
 /// Polar Settings. In the macOS Settings scene (⌘,) it uses the system's
-/// toolbar tabs; shown as a sheet or on iOS it draws the same tabs as a
-/// pill bar, as on the artboard.
+/// toolbar tabs, and in a macOS sheet the same tabs as a pill bar. On iOS it
+/// is a list, so all six pages can be seen and reached at any width.
 struct RoomCanvasSettingsView: View {
     enum Style { case toolbarTabs, pillTabs }
 
@@ -60,15 +72,17 @@ struct RoomCanvasSettingsView: View {
     @State private var importingBackup: Bool = false
     @State private var backupStatus: String? = nil
     @State private var tab: SettingsTab
+    @State private var path: [SettingsTab]
     @State private var pairingNanoleaf = false
     @Environment(\.dismiss) private var dismiss
     let style: Style
     let showsDone: Bool
 
-    init(style: Style = .pillTabs, initialTab: SettingsTab = .general, showsDone: Bool = false) {
+    init(style: Style = .pillTabs, initialTab: SettingsTab? = nil, showsDone: Bool = false) {
         self.style = style
         self.showsDone = showsDone
-        _tab = State(initialValue: initialTab)
+        _tab = State(initialValue: initialTab ?? .general)
+        _path = State(initialValue: initialTab.map { [$0] } ?? [])
     }
 
     var body: some View {
@@ -83,10 +97,14 @@ struct RoomCanvasSettingsView: View {
                 }
                 .frame(width: 560, height: 440)
             } else {
+                #if os(iOS)
+                list
+                #else
                 VStack(spacing: 0) {
                     pillBar
                     page(tab)
                 }
+                #endif
             }
         }
         .background(Polar.stage)
@@ -119,24 +137,67 @@ struct RoomCanvasSettingsView: View {
         }
     }
 
-    private var pillBar: some View {
-        // Six tabs overflow a phone-width sheet: centred when they fit,
-        // scrolling sideways when they don't.
-        ViewThatFits(in: .horizontal) {
-            pills
-            ScrollView(.horizontal, showsIndicators: false) {
-                pills.padding(.horizontal, 12)
+    #if os(iOS)
+    private var list: some View {
+        NavigationStack(path: $path) {
+            List(SettingsTab.allCases) { item in
+                NavigationLink(value: item) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.rawValue).font(.polarUI(17))
+                            Text(item.detail).font(.polarUI(13)).foregroundStyle(Polar.meter)
+                        }
+                    } icon: {
+                        Image(systemName: item.symbol).foregroundStyle(Polar.select)
+                    }
+                    .frame(minHeight: PolarTouch.minimum)
+                }
+                .listRowBackground(Polar.desk)
+                .accessibilityIdentifier("settings-\(item.rawValue)")
+            }
+            .scrollContentBackground(.hidden)
+            .background(Polar.stage)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { doneItem }
+            .navigationDestination(for: SettingsTab.self) { item in
+                page(item)
+                    .navigationTitle(item.rawValue)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { doneItem }
             }
         }
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .trailing) {
+    }
+
+    @ToolbarContentBuilder
+    private var doneItem: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            if showsDone {
+                Button("Done") { dismiss() }.accessibilityIdentifier("settings-done")
+            }
+        }
+    }
+    #endif
+
+    private var pillBar: some View {
+        // Done has its own space at the end of the bar, so it never covers a
+        // tab, and the tabs scroll in what is left when they don't fit.
+        HStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                pills
+                ScrollView(.horizontal, showsIndicators: true) {
+                    pills.padding(.horizontal, 12)
+                }
+            }
+            .frame(maxWidth: .infinity)
             if showsDone {
                 Button("Done") { dismiss() }
                     .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                     .keyboardShortcut(.cancelAction)
-                    .padding(.trailing, 12)
+                    .layoutPriority(1)
             }
         }
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Polar.desk)
         .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
@@ -155,8 +216,10 @@ struct RoomCanvasSettingsView: View {
     private func page(_ item: SettingsTab) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: PolarSpacing.md) {
+                #if os(macOS)
                 Text(item.rawValue)
                     .font(.polarDisplay(22, weight: .bold))
+                #endif
                 switch item {
                 case .general: generalPage
                 case .livePrivacy: livePrivacyPage
@@ -181,7 +244,7 @@ struct RoomCanvasSettingsView: View {
 
     private func footnote(_ text: String) -> some View {
         Text(text)
-            .font(.polarUI(11))
+            .font(.polarUI(12))
             .foregroundStyle(Polar.meter)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -208,10 +271,13 @@ struct RoomCanvasSettingsView: View {
                     Toggle("Quiet interface", isOn: $quietInterface)
                         .toggleStyle(.switch)
                         .labelsHidden()
-                        .tint(Polar.accent)
+                        .tint(Polar.accentFill)
                 }
                 footnote("Reduces decorative motion. System accessibility settings remain authoritative.")
             }
+            #if os(iOS)
+            footnote("Local-first \u{00B7} no vendor cloud accounts.")
+            #else
             HStack(spacing: 4) {
                 footnote("Local-first \u{00B7} no vendor cloud accounts. Keyboard:")
                 Text("\u{2318},")
@@ -220,6 +286,7 @@ struct RoomCanvasSettingsView: View {
                     .padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(Polar.raised))
             }
+            #endif
         }
     }
 
@@ -232,9 +299,10 @@ struct RoomCanvasSettingsView: View {
                     Toggle("I understand local audio analysis", isOn: $audioAcknowledged)
                         .toggleStyle(.switch)
                         .labelsHidden()
-                        .tint(Polar.accent)
+                        .tint(Polar.accentFill)
                 }
-                footnote("Live analyzes audio on this device and does not keep recordings. macOS may ask for Screen & System Audio Recording access; iPhone and iPad may ask for the microphone.")
+                footnote("Live analyzes audio on this device and does not keep recordings.")
+                footnote(LiveGuidance.instructions(for: .platform))
                 Button("Open Privacy Settings") {
                     PlatformOpener.openSettings(macPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
                 }
@@ -255,10 +323,56 @@ struct RoomCanvasSettingsView: View {
                 footnote("Exports a portable JSON backup of rooms, Looks, light names, favorites and spatial layouts. Restoring asks before replacing anything.")
                 if let backupStatus {
                     Label(backupStatus, systemImage: "checkmark.circle")
-                        .font(.polarUI(11, weight: .semibold))
+                        .font(.polarUI(12, weight: .semibold))
                         .foregroundStyle(Polar.mint)
                 }
             }
+            if let report = manager.importReport { importCard(report) }
+            if !manager.recentlyDeleted.isEmpty { recentlyDeletedCard }
+        }
+    }
+
+    /// How the last restore went. It stays until the next one, so the result
+    /// can be read after the file picker and the question have gone.
+    private func importCard(_ report: ConfigurationImportReport) -> some View {
+        let color = report.succeeded ? Polar.mint
+            : (report.outcome == .cancelled || report.outcome == .ready ? Polar.meter : Polar.attention)
+        let symbol = report.succeeded ? "checkmark.circle.fill"
+            : (report.outcome == .cancelled || report.outcome == .ready ? "info.circle" : "exclamationmark.triangle.fill")
+        return card {
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(report.title).font(.polarUI(13, weight: .semibold))
+                    Text(report.detail).font(.polarUI(12)).foregroundStyle(Polar.meter)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: symbol).foregroundStyle(color)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("import-report")
+        }
+    }
+
+    private var recentlyDeletedCard: some View {
+        card {
+            PolarSectionLabel("Recently deleted")
+            ForEach(manager.recentlyDeleted) { item in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).font(.polarUI(14, weight: .semibold))
+                        Text("\(item.kind) \u{00B7} \(item.lightCount) light\(item.lightCount == 1 ? "" : "s") \u{00B7} \(item.deletedAt.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.polarUI(12))
+                            .foregroundStyle(Polar.meter)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Put back") { manager.restoreDeleted(item) }
+                        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+                        .accessibilityLabel("Put back \(item.name)")
+                }
+            }
+            footnote("The last \(DeletedItem.limit) deleted rooms and Looks are kept here. A room comes back with its lights and their places; a light that has since moved to another room stays there.")
         }
     }
 
@@ -285,25 +399,21 @@ struct RoomCanvasSettingsView: View {
 
     private var networkPage: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.sm) {
+            DiscoveryOutcomeCard(tryAgain: { manager.findLights() })
             card {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(manager.isScanning ? manager.scanPhase : "\(manager.devices.count) lights answering")
-                        Text(brandSummary)
-                            .font(.polarMono(11))
+                        Text("Nanoleaf controllers")
+                        Text(NanoleafPairingView.supportedModels)
+                            .font(.polarUI(12))
                             .foregroundStyle(Polar.meter)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Button("Refresh network") { manager.scan() }
-                        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                        .disabled(manager.isScanning || manager.isDemoMode)
-                }
-                HStack {
-                    Text("Nanoleaf controllers")
-                    Spacer()
-                    Button("Pair Nanoleaf\u{2026}") { pairingNanoleaf = true }
+                    Button("Pair\u{2026}") { pairingNanoleaf = true }
                         .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                         .disabled(manager.isDemoMode)
+                        .accessibilityLabel("Pair a Nanoleaf controller")
                 }
                 if manager.isDemoMode {
                     footnote("Sample Room is open, so LumenDesk isn't talking to the network.")
@@ -311,17 +421,22 @@ struct RoomCanvasSettingsView: View {
             }
             if !manager.devices.isEmpty {
                 card {
+                    Text(brandSummary).font(.polarMono(12)).foregroundStyle(Polar.meter)
                     ForEach(manager.devices) { device in
-                        HStack(spacing: 10) {
-                            Circle()
-                                .fill(device.isStale ? Polar.attention : Polar.mint)
-                                .frame(width: 7, height: 7)
-                            Text(device.label).lineLimit(1)
-                            Spacer()
-                            Text(device.address)
-                                .font(.polarMono(11))
-                                .foregroundStyle(Polar.meter)
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: device.isStale ? "wifi.slash" : "checkmark.circle.fill")
+                                .foregroundStyle(device.isStale ? Polar.attention : Polar.mint)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(device.label)
+                                Text(device.isStale ? "\(device.address) \u{00B7} not answering" : device.address)
+                                    .font(.polarMono(12))
+                                    .foregroundStyle(Polar.meter)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
@@ -354,7 +469,7 @@ struct RoomCanvasSettingsView: View {
             backupStatus = nil
             manager.requestConfigurationImport(data, fileName: url.lastPathComponent)
         } catch {
-            manager.publishError("Restore failed — could not read “\(url.lastPathComponent)”: \(error.localizedDescription)")
+            manager.importReport = ConfigurationImportReport(fileName: url.lastPathComponent, outcome: .unreadable)
         }
     }
 
@@ -362,515 +477,6 @@ struct RoomCanvasSettingsView: View {
         let cocoaError = error as NSError
         guard cocoaError.domain != NSCocoaErrorDomain || cocoaError.code != NSUserCancelledError else { return }
         manager.publishError("\(action) failed — \(error.localizedDescription)")
-    }
-}
-
-// MARK: - Add lights
-
-/// The three steps of Polar "Add lights".
-enum AddLightsStep: Int, CaseIterable, Identifiable {
-    case discover
-    case place
-    case verify
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .discover: return "Scan LAN"
-        case .place: return "Place in a room"
-        case .verify: return "Verify"
-        }
-    }
-
-    /// "Step 1 of 3 · Scan LAN"
-    var caption: String { "Step \(rawValue + 1) of \(Self.allCases.count) \u{00B7} \(title)" }
-}
-
-enum RoomCommissioningProgress {
-    static func canContinueFromFind(selectedCount: Int, discoveredCount: Int) -> Bool {
-        discoveredCount == 0 || selectedCount > 0
-    }
-}
-
-/// Polar Add lights: 1 scan the LAN and pick lights (Nanoleaf controllers
-/// pair from here), 2 place them in a room, 3 verify each one answers.
-struct AddOrRepairRoomView: View {
-    @EnvironmentObject private var manager: LightManager
-    @Environment(\.dismiss) private var dismiss
-    @Binding var selectedRoomID: UUID?
-    let onFinish: () -> Void
-    var initialStep: AddLightsStep = .discover
-    @State private var step: AddLightsStep = .discover
-    @State private var selectedIDs: Set<String> = []
-    @State private var targetRoomID: UUID? = nil
-    @State private var newRoomName: String = ""
-    @State private var pairingCandidate: NanoleafCandidate? = nil
-    @State private var showingManualPairing: Bool = false
-    @State private var manualPairingHost: String = ""
-    /// Step 2 canvas selection. Kept apart from `selectedIDs` (the lights
-    /// being added), so clicking an orb never drops it from the add list.
-    @State private var placementSelection: Set<String> = []
-    @State private var fixtureNameDrafts: [String: String] = [:]
-    @State private var started = false
-
-    private var targetRoom: Room? {
-        manager.rooms.first { $0.id == targetRoomID }
-    }
-
-    private var placementLights: [LightDevice] {
-        guard let targetRoom else { return [] }
-        let placed = manager.devices(in: targetRoom)
-        let placedIDs = Set(placed.map(\.id))
-        return placed + manager.devices.filter {
-            selectedIDs.contains($0.id) && !placedIDs.contains($0.id)
-        }
-    }
-
-    /// Nanoleaf controllers seen on the network that no light stands for yet.
-    private var unpairedControllers: [NanoleafCandidate] {
-        let known = Set(manager.devices.filter { $0.brand == .nanoleaf }.map(\.address))
-        return manager.nanoleafCandidates.filter { !known.contains($0.endpoint.host) }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            ScrollView {
-                Group {
-                    switch step {
-                    case .discover: discoverStep
-                    case .place: placeStep
-                    case .verify: verifyStep
-                    }
-                }
-                .padding(PolarSpacing.lg)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-            footer
-        }
-        .background(Polar.stage)
-        .foregroundStyle(Polar.chalk)
-        .font(.polarUI(13))
-        .sheetFrame(minWidth: 680, idealWidth: 820, minHeight: 520, idealHeight: 640)
-        .sheet(item: $pairingCandidate) { candidate in
-            NanoleafPairingView(candidate: candidate, preferredRoomID: selectedRoomID) { id in
-                selectedIDs.insert(id)
-            }
-            .environmentObject(manager)
-        }
-        .sheet(isPresented: $showingManualPairing) {
-            NanoleafPairingView(preferredRoomID: selectedRoomID, onPaired: { id in
-                selectedIDs.insert(id)
-            }, initialHost: manualPairingHost)
-            .environmentObject(manager)
-        }
-        .onAppear {
-            guard !started else { return }
-            started = true
-            step = initialStep
-            if targetRoomID == nil { targetRoomID = selectedRoomID ?? manager.rooms.first?.id }
-            if step == .discover { manager.scan() }
-        }
-        .onDisappear { manager.endSustainedIdentify() }
-    }
-
-    // MARK: Chrome
-
-    private var topBar: some View {
-        HStack(spacing: PolarSpacing.sm) {
-            Text(step.caption)
-                .font(.polarUI(12, weight: .semibold))
-                .foregroundStyle(Polar.meter)
-            HStack(spacing: 4) {
-                ForEach(AddLightsStep.allCases) { item in
-                    Capsule()
-                        .fill(item.rawValue <= step.rawValue ? Polar.accent : Polar.raised)
-                        .frame(width: 22, height: 4)
-                }
-            }
-            .accessibilityHidden(true)
-            Spacer()
-            Button {
-                dismiss()
-            } label: {
-                Label("Close", systemImage: "xmark")
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, PolarSpacing.lg)
-        .padding(.vertical, 12)
-        .background(Polar.desk)
-        .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
-    }
-
-    private var footer: some View {
-        HStack(spacing: PolarSpacing.sm) {
-            if step != .discover {
-                Button("Back") {
-                    manager.endSustainedIdentify()
-                    step = AddLightsStep(rawValue: step.rawValue - 1) ?? .discover
-                }
-                .buttonStyle(PolarButtonStyle(kind: .quiet))
-            }
-            Text(footerNote)
-                .font(.polarUI(12))
-                .foregroundStyle(Polar.meter)
-            Spacer()
-            Button("Cancel") { dismiss() }
-                .buttonStyle(PolarButtonStyle(kind: .quiet))
-            Button(primaryButtonTitle) { advance() }
-                .buttonStyle(PolarButtonStyle(kind: .prominent))
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canAdvance)
-        }
-        .padding(PolarSpacing.md)
-        .background(Polar.desk)
-        .overlay(alignment: .top) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
-    }
-
-    // MARK: Step 1 · Scan LAN
-
-    private var discoverStep: some View {
-        VStack(alignment: .leading, spacing: PolarSpacing.md) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(manager.isDemoMode
-                     ? "LIFX \u{00B7} Govee \u{00B7} Nanoleaf in the Sample Room. Nothing here reaches a real light."
-                     : "LIFX \u{00B7} Govee \u{00B7} Nanoleaf on this Mac\u{2019}s network.")
-                    .font(.polarUI(13))
-                    .foregroundStyle(Polar.meter)
-                Spacer()
-                Button {
-                    manager.scan()
-                } label: {
-                    Label(manager.isScanning ? manager.scanPhase : "Scan again", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                .disabled(manager.isScanning)
-                Button("Pair Nanoleaf by address\u{2026}") {
-                    manualPairingHost = ""
-                    showingManualPairing = true
-                }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            }
-
-            if manager.devices.isEmpty && unpairedControllers.isEmpty {
-                emptyDiscovery
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(manager.devices.enumerated()), id: \.element.id) { index, device in
-                        if index > 0 { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
-                        discoveryRow(device)
-                    }
-                    ForEach(unpairedControllers) { candidate in
-                        Rectangle().fill(Polar.ruleSoft).frame(height: 1)
-                        controllerRow(candidate)
-                    }
-                }
-                .background(RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous).fill(Polar.desk))
-                .overlay(RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous)
-                    .stroke(Polar.ruleSoft, lineWidth: 1))
-            }
-
-            Text("Lights not showing? Switch them on at the wall and keep this Mac on the same Wi\u{2011}Fi. Some managed networks block discovery replies; a missing light isn\u{2019}t proof it\u{2019}s offline.")
-                .font(.polarUI(11))
-                .foregroundStyle(Polar.meter)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func roomName(for device: LightDevice) -> String? {
-        manager.rooms.first { $0.lightIDs.contains(device.id) }?.name
-    }
-
-    private func modelLine(_ device: LightDevice) -> String {
-        let line = LightPageModel.resolve(device).modelLine
-        let model = line.isEmpty
-            ? [device.brand.displayName, device.sku].compactMap { $0 }.joined(separator: " ")
-            : line.components(separatedBy: " \u{00B7} ").prefix(2).joined(separator: " \u{00B7} ")
-        if device.needsNanoleafPairing { return "\(model) \u{00B7} needs pair" }
-        if let room = roomName(for: device) { return "\(model) \u{00B7} \(room)" }
-        return model
-    }
-
-    private func discoveryRow(_ device: LightDevice) -> some View {
-        let selected = selectedIDs.contains(device.id)
-        return HStack(spacing: 12) {
-            GlowingOrb(color: device.color, level: device.brightness, isOn: device.isOn,
-                       silhouette: LightPageModel.resolve(device).silhouette, size: 26, stale: device.isStale)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.label).font(.polarUI(13, weight: .semibold))
-                Text(modelLine(device))
-                    .font(.polarUI(11))
-                    .foregroundStyle(Polar.meter)
-                    .lineLimit(1)
-            }
-            Spacer()
-            if device.isStale {
-                Label("No reply", systemImage: "wifi.slash")
-                    .font(.polarMono(11))
-                    .foregroundStyle(Polar.attention)
-            }
-            Button {
-                manager.identify(device)
-            } label: {
-                Image(systemName: "wand.and.rays")
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .help("Identify \u{2014} flash this light, then restore it")
-            .accessibilityLabel("Identify \(device.label)")
-            .disabled(device.isStale)
-            if device.needsNanoleafPairing {
-                Button("Pair\u{2026}") {
-                    pairingCandidate = manager.nanoleafCandidates.first { $0.endpoint.host == device.address }
-                    if pairingCandidate == nil {
-                        manualPairingHost = device.address
-                        showingManualPairing = true
-                    }
-                }
-                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            } else {
-                Button(selected ? "Added" : "Add") {
-                    if selected { selectedIDs.remove(device.id) } else { selectedIDs.insert(device.id) }
-                }
-                .buttonStyle(PolarButtonStyle(kind: selected ? .selected : .prominent, compact: true))
-                .frame(minWidth: 64)
-                .accessibilityValue(selected ? "Added" : "Not added")
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    private func controllerRow(_ candidate: NanoleafCandidate) -> some View {
-        HStack(spacing: 12) {
-            GlowingOrb(color: Polar.chalk, level: 0.5, isOn: false, silhouette: .panels, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(candidate.name).font(.polarUI(13, weight: .semibold))
-                Text("Nanoleaf\(candidate.model.map { " \($0)" } ?? "") \u{00B7} needs pair")
-                    .font(.polarUI(11))
-                    .foregroundStyle(Polar.meter)
-            }
-            Spacer()
-            Button("Pair\u{2026}") { pairingCandidate = candidate }
-                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    private var emptyDiscovery: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "antenna.radiowaves.left.and.right.slash")
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(Polar.meter)
-            Text("No lights have answered yet")
-                .font(.polarDisplay(18, weight: .bold))
-            Text("Keep this open for a few seconds. You can continue with an empty room, or explore the isolated Sample Room.")
-                .font(.polarUI(12))
-                .foregroundStyle(Polar.meter)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            HStack(spacing: 10) {
-                Button("Scan again") { manager.scan() }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet))
-                    .disabled(manager.isScanning)
-                Button("Open Sample Room") { openSampleRoom() }
-                    .buttonStyle(PolarButtonStyle(kind: .prominent))
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(32)
-        .polarPanel(padding: 0)
-    }
-
-    // MARK: Step 2 · Place
-
-    private var placeStep: some View {
-        VStack(alignment: .leading, spacing: PolarSpacing.md) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Which room are they in?")
-                    .font(.polarDisplay(20, weight: .bold))
-                Text("Pick a room, then drag each orb roughly to where the light sits. Placement is a memory aid, not a floor plan.")
-                    .font(.polarUI(12))
-                    .foregroundStyle(Polar.meter)
-            }
-            FlowChips(items: manager.rooms.map { ($0.id, $0.name) }, selected: targetRoomID) { id in
-                targetRoomID = id
-            }
-            HStack(spacing: 8) {
-                TextField("New room name", text: $newRoomName)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 260)
-                    .onSubmit(createRoom)
-                Button("Create room") { createRoom() }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                    .disabled(newRoomName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            if let targetRoom {
-                DirectionARoomField(
-                    room: targetRoom,
-                    lights: placementLights,
-                    selection: $placementSelection
-                )
-                .frame(height: 320)
-            } else {
-                Text("Choose or create the room these lights belong to.")
-                    .font(.polarUI(13))
-                    .foregroundStyle(Polar.meter)
-                    .frame(maxWidth: .infinity, minHeight: 220)
-                    .polarPanel()
-            }
-        }
-    }
-
-    // MARK: Step 3 · Verify
-
-    private var verifyStep: some View {
-        VStack(alignment: .leading, spacing: PolarSpacing.md) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Check each light answers")
-                    .font(.polarDisplay(20, weight: .bold))
-                Text("Identify flashes a light and puts it back. Rename anything whose name won\u{2019}t make sense in the room.")
-                    .font(.polarUI(12))
-                    .foregroundStyle(Polar.meter)
-            }
-            if let targetRoom {
-                VStack(spacing: 8) {
-                    ForEach(manager.devices(in: targetRoom)) { device in
-                        verifyRow(device)
-                    }
-                }
-            }
-        }
-    }
-
-    private func verifyRow(_ device: LightDevice) -> some View {
-        let status = RoomCanvasStatus.resolve([device], manager: manager)
-        return HStack(spacing: 12) {
-            GlowingOrb(color: device.color, level: device.brightness, isOn: device.isOn,
-                       silhouette: LightPageModel.resolve(device).silhouette, size: 24, stale: device.isStale)
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Light name", text: fixtureNameBinding(device))
-                    .textFieldStyle(.plain)
-                    .font(.polarUI(13, weight: .semibold))
-                    .onSubmit { saveFixtureName(device) }
-                Text(device.isStale ? "No reply \u{00B7} check power and Wi\u{2011}Fi" : "\(status.title) \u{00B7} \(device.address)")
-                    .font(.polarMono(11))
-                    .foregroundStyle(device.isStale ? Polar.attention : status.color)
-                if let warning = manager.duplicateNameMessage(fixtureNameDrafts[device.id] ?? device.label,
-                                                              excludingDeviceID: device.id) {
-                    Text(warning).font(.polarUI(11)).foregroundStyle(Polar.pending)
-                }
-            }
-            Spacer()
-            if fixtureNameHasChanges(device) {
-                Button("Save name") { saveFixtureName(device) }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            }
-            if device.isStale {
-                Button("Retry") { manager.scan() }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            } else {
-                Button("Identify") { manager.identify(device) }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Polar.desk))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Polar.ruleSoft, lineWidth: 1))
-    }
-
-    // MARK: Flow
-
-    private var canAdvance: Bool {
-        switch step {
-        case .discover:
-            return RoomCommissioningProgress.canContinueFromFind(
-                selectedCount: selectedIDs.count,
-                discoveredCount: manager.devices.count
-            )
-        case .place: return targetRoomID != nil
-        case .verify: return true
-        }
-    }
-
-    private var primaryButtonTitle: String {
-        switch step {
-        case .discover: return manager.devices.isEmpty ? "Continue without lights" : "Continue"
-        case .place: return "Continue"
-        case .verify: return "Open room"
-        }
-    }
-
-    private var footerNote: String {
-        switch step {
-        case .discover:
-            return manager.devices.isEmpty
-                ? "Lights can be added later"
-                : "\(selectedIDs.count) light\(selectedIDs.count == 1 ? "" : "s") to add"
-        case .place: return targetRoom?.name ?? "Choose a room"
-        case .verify: return "Best-effort confirmation from the lights themselves"
-        }
-    }
-
-    private func advance() {
-        switch step {
-        case .discover:
-            manager.endSustainedIdentify()
-            if targetRoomID == nil { targetRoomID = selectedRoomID ?? manager.rooms.first?.id }
-            step = .place
-        case .place:
-            guard let targetRoomID else { return }
-            if let targetRoom {
-                let defaults = PlanLayout.defaultAnchors(count: placementLights.count)
-                for (index, device) in placementLights.enumerated() {
-                    guard targetRoom.fixtureAnchors[device.id] == nil,
-                          defaults.indices.contains(index) else { continue }
-                    manager.setPlanAnchor(defaults[index], for: device.id, in: targetRoomID)
-                }
-            }
-            manager.assign(lightIDs: selectedIDs, toRoom: targetRoomID)
-            manager.ensurePlanLayout()
-            selectedRoomID = targetRoomID
-            step = .verify
-        case .verify:
-            onFinish()
-            dismiss()
-        }
-    }
-
-    private func createRoom() {
-        guard let id = manager.addRoom(named: newRoomName) else { return }
-        targetRoomID = id
-        newRoomName = ""
-    }
-
-    private func openSampleRoom() {
-        manager.endSustainedIdentify()
-        manager.enterDemoMode()
-        selectedRoomID = manager.rooms.first?.id
-        onFinish()
-        dismiss()
-    }
-
-    private func fixtureNameBinding(_ device: LightDevice) -> Binding<String> {
-        Binding(
-            get: { fixtureNameDrafts[device.id] ?? device.label },
-            set: { fixtureNameDrafts[device.id] = $0 }
-        )
-    }
-
-    private func fixtureNameHasChanges(_ device: LightDevice) -> Bool {
-        guard let draft = fixtureNameDrafts[device.id] else { return false }
-        return draft.trimmingCharacters(in: .whitespacesAndNewlines) != device.label
-    }
-
-    private func saveFixtureName(_ device: LightDevice) {
-        let draft = fixtureNameDrafts[device.id] ?? device.label
-        manager.setCustomName(device.id, name: draft)
-        fixtureNameDrafts[device.id] = device.label
     }
 }
 

@@ -12,51 +12,102 @@ is active.
 
 ## Room Canvas
 
-- A room-only navigator replaces feature-level destinations.
+- A room-only navigator replaces feature-level destinations. On iPhone, and in
+  iPad windows too narrow for two columns, tapping a room opens it; Back returns
+  to the list. Wider windows keep the rooms and the open room side by side.
 - The live canvas shows literal fixture colour, output level, reachability, and
-  relative placement.
-- Selection exposes shared power, brightness, white point, and colour controls.
-  Click a light to add or remove it. The bar above the canvas shows how many
-  lights are selected and offers **All**, **None**, and **Invert**. On macOS,
-  drag a box across empty floor to select every light it touches; hold Shift
-  or Command to add to the current selection instead. **Lights in room**, beside
-  the canvas, lists every light by name with a checkbox.
+  relative placement. Saved lights keep their name and place before discovery
+  finds them, and the room says how many are responding.
+- Selection exposes shared power, brightness, white point, and colour controls,
+  and every control names who it changes. White point offers only what all the
+  selected models can show, and says which light sets the limit.
+  - **iPhone and iPad:** tap a light to control just that one; its name, power
+    and brightness stay pinned below the page. Tap it again, or **Open**, for its
+    own page. **Select** picks several, **Whole room** goes back to all of them,
+    and **Arrange** lets you drag lights to where they are. Outside Arrange, a
+    drag that starts on a light scrolls the page.
+  - **macOS:** click a light to add or remove it. **All**, **None** and
+    **Invert** sit above the canvas; drag a box across empty floor to select
+    every light it touches, holding Shift or Command to add to the selection.
+    **Lights in room**, beside the canvas, lists every light with a checkbox.
+  - **None** means none: nothing changes until you choose a light or the whole
+    room again.
 - Segment, matrix, and panel tools appear only for a fixture with that
-  capability.
-- Status is explicit: **Confirmed**, **Pending**, **Changed elsewhere**, or
-  **Needs attention**. Every state uses wording, geometry, and colour.
+  capability. Only **Apply to light** puts a layout on it. Leaving a painter by
+  Back, Next or closing it keeps what you painted as a draft for that light and
+  sends nothing; **Discard draft** asks first.
+- Status is explicit: **Waiting for a reading**, **Pending**, **Sent, not
+  confirmed**, **Confirmed**, **Changed elsewhere**, or **Needs attention**.
+  Confirmed is only ever earned by a reading from the light that shows what was
+  asked; layouts a light cannot report stay Sent. A room with a mixture shows
+  the count of each. Every state uses wording, a symbol, and colour.
+- **Check connection** asks a light whether it is there. **Retry failed
+  changes** sends a lost change again, only to the lights it failed on. The app
+  shows what a light last reported apart from what it was asked for.
 - **Changed elsewhere** names the light, shows each value it reported before
-  and after, and says when the difference was read. Select the light, or click
+  and after, and says when the difference was read. Select the light, or open
   the room's status, to see it. **Put it back** re-sends what the light showed
   before the change (Undo returns to the change); **Keep this** accepts the new
   state. LIFX and Govee lights do not report who changed them, so LumenDesk
   names a cause only where the light gives one: a Nanoleaf scene, a tapped
   panel, or a light that had stopped answering.
-- **Add or repair room** is one Prepare → Find/identify → Place → Verify flow.
+
+## Adding lights
+
+**Add lights** is one flow: find lights, choose their room, then name and check
+them. On a first run it asks before it searches, because the search is what
+brings up the system's Local Network prompt, and offers the Sample Room instead.
+
+- An empty search says what is known: no network, access refused by the system,
+  another app holding Govee's port, search packets blocked, or simply that
+  nothing answered, which is not proof of any of the others.
+- Everything you choose is a draft until **Open room**. Cancel, closing and
+  going back change no room, position or name. If saving fails, the draft stays
+  and can be tried again. Pairing a Nanoleaf controller is the exception: it
+  stays paired, and the app says so.
+- Every edited name is saved on Open room, Return or not. Lights that aren't
+  answering are counted, and stay in the room marked Needs attention.
+
+Deleting a room always asks and names its lights. Deleted rooms and Looks wait
+under **Settings › Backup › Recently deleted**; a room comes back with its lights
+and their places.
 
 ## Looks
 
 A Look is a saved room composition. The canvas includes immediate Evening,
-Reading, Movie, and Bright templates, saved Looks, and **Save current**.
+Reading, Movie, and Bright templates, saved Looks, and **Save current**, all
+applied to the lights named above the shelf.
 The built-in collection includes 48 curated static themes, all rendered through
-the same capability-aware planner. **Color themes** in the room or selection
-controls and the Look shelf previews a theme on the room without applying it as a
-saved Look; the complete collection is grouped by mood.
+the same capability-aware planner. **Color themes** in the Look shelf previews a
+theme on those lights without saving a Look, with **Keep** and **Restore**; the
+complete collection is grouped by mood.
 
-The Look Composer includes every theme alongside Ember & Moss. **Original**
-keeps a theme's authored spread and brightness; Spatial wash, Gradient, and
-Exact fixture brushes let you change its distribution.
+The Look Composer has one row per light: whether it is in the Look, on or off,
+colour, and level.
+
+- **This room** or **All rooms** sets which lights can change at all. Lights in
+  other rooms change only if you include them. Editing one room's part of a Look
+  that covers several leaves the rest of it as saved.
+- Power is its own choice. Recolouring a light that is off keeps it off.
+- A light whose Look holds a segment, zone or panel layout keeps it until you
+  agree to replace it with one colour.
+- Start from one of the quick palettes, or open **All** for every theme beside
+  Ember & Moss. Choosing one recolours the draft and sends nothing while Preview
+  is off. **Revert** undoes the palette, name and rows together.
+- **Preview on lights** shows the draft on the included lights that are
+  answering, and counts how many were reached, confirmed and skipped. With no
+  light to show it on, Preview stays off and says why. Closing puts the lights
+  back; saving keeps them. A light changed by hand during a preview is left as
+  you set it.
+- If a Look can't be saved, the composer stays open marked **Unsaved**, with
+  **Try again** and **Export a copy**. Nothing saved before is touched.
+
+**Previous versions**, in a Look's menu, lists every version saved over and
+restores one.
+
 The pure capability renderer distributes one palette across normal bulbs,
 Govee RGBIC segments, LIFX Luna zones, and Nanoleaf panels. It states every
 adaptation instead of implying all fixtures can render the same detail.
-
-The onscreen preview shows the planned segment, matrix, or panel colours.
-**Preview on lights** starts a live preview; subsequent palette, brush, fixture
-assignment, scope, and transition edits update it automatically.
-Preview changes real output but remains recoverable: **Restore before preview**
-returns the opening snapshot. **Save Look** keeps the preview and stores the
-result. Apply and shared controls use the existing per-device command
-coordinator, so partial results remain visible beside their fixtures.
 
 Existing saved scenes migrate as Looks without losing device snapshots.
 
@@ -64,9 +115,16 @@ Existing saved scenes migrate as Looks without losing device snapshots.
 
 Live is a foreground room response, not a show-authoring console:
 
-- choose system audio on macOS, microphone on iPhone/iPad, or an audio file;
-- choose **Calm**, **Pulse**, or **Spatial**;
-- stop and restore the exact opening room state.
+- choose system audio on macOS, the microphone on iPhone and iPad, an audio file
+  (played aloud and repeated), or MIDI clock;
+- choose **Calm**, **Pulse**, or **Spatial** for each room. Rooms share one
+  source and keep their own response;
+- close the sheet to keep it running, or **Stop and restore** the exact opening
+  room state. A running room shows what it is listening to and a Stop button.
+
+On iPhone and iPad, leaving LumenDesk or locking the screen stops Live and puts
+the lights back. It offers to resume on the same source when you return, and
+never switches to the microphone by itself.
 
 Audio analysis is local and is not retained. The simplified surface does not
 expose cue stacks, timelines, MIDI mapping, beat-map authoring, schedules, or
@@ -99,7 +157,10 @@ that preserved legacy file but is neither executed nor copied into the active
 store.
 
 **Back Up Rooms & Looks** exports portable versioned JSON. Nanoleaf credentials
-remain in Keychain and never enter SQLite backups or exported files.
+remain in Keychain and never enter SQLite backups or exported files. Restoring
+checks the file first, says how many of its lights are known here, and keeps the
+result on the Backup page. A file that is damaged, from a newer version, or
+cannot be saved changes nothing.
 
 ## Debug log
 
@@ -149,9 +210,22 @@ xcodebuild \
   test
 ```
 
-The CI workflow also builds a generic iOS device target and runs static
-analysis. LAN discovery, permissions, VoiceOver, and real fixture rendering
-still require device-level verification.
+The CI workflow also builds a generic iOS device target, runs static analysis,
+and runs the touch tests in `LumenDeskUITests` on an iPhone simulator. Those
+launch the app over simulated lights and storage of their own:
+
+```sh
+xcodebuild \
+  -project LumenDesk.xcodeproj \
+  -scheme LumenDeskUITests \
+  -destination 'platform=iOS Simulator,name=iPhone 16' \
+  test
+```
+
+LAN discovery, permissions, VoiceOver, and real fixture rendering still require
+device-level verification. The state of the iPhone and iPad work, and the
+device checks it still needs, are in
+[`docs/ios-usability-release-assessment.md`](docs/ios-usability-release-assessment.md).
 
 ### iPhone and iPad (AltStore / SideStore)
 
@@ -181,8 +255,10 @@ That writes `dist/LumenDesk.ipa`.
 
 ## Architecture
 
-- `RoomCanvasView.swift` — room session, live canvas, selection inspector,
-  Looks, commissioning, and simplified Live UI
+- `RoomCanvasView.swift` and `Views/RoomCanvas/` — room session and
+  navigation, live canvas, selection inspector, status and the Look shelf
+- `LookComposerView.swift`, `AddLightsView.swift`, `RoomLiveView.swift` — the
+  composer, the staged setup flow and Live
 - `ThemePlanner.swift` — pure, deterministic capability-aware Look planning
 - `LightManager.swift` — foreground command transactions, recovery snapshots,
   observation reconciliation, and vendor orchestration

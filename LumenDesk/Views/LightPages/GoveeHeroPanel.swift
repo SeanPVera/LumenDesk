@@ -14,9 +14,13 @@ struct GoveeHeroPanel: View {
         manager.segmentStudioProfile(for: device) ?? .generic
     }
 
+    /// The painter's unapplied draft while there is one, so the drawing
+    /// follows the painter; otherwise the last applied layout.
     private var state: GoveeSegmentState {
-        profile.enforcingZoneLimit(manager.segmentState(for: device))
+        profile.enforcingZoneLimit(draft ?? manager.segmentState(for: device))
     }
+
+    private var draft: GoveeSegmentState? { manager.segmentDraft(for: device) }
 
     private var cells: [SegmentStrip.Cell] {
         state.colors.map { SegmentStrip.Cell(color: $0.color, isOn: device.isOn && $0.isOn) }
@@ -33,7 +37,11 @@ struct GoveeHeroPanel: View {
             HStack {
                 PolarSectionLabel(heroTitle)
                 Spacer()
-                if manager.activeSegmentState(for: device.id) == nil {
+                if draft != nil {
+                    Text("Draft \u{00B7} not on the light")
+                        .font(.polarUI(12, weight: .semibold))
+                        .foregroundStyle(Polar.pending)
+                } else if manager.activeSegmentState(for: device.id) == nil {
                     Text("Solid colour · paint below to set a layout")
                         .font(.polarUI(12))
                         .foregroundStyle(Polar.meter)
@@ -56,11 +64,19 @@ struct GoveeHeroPanel: View {
     private var hero: some View {
         switch model {
         case .goveeCurtain, .goveeCurtainString:
-            SegmentStrip(cells: cells, unitName: "column", axis: .columns, cellHeight: 150)
+            // Twenty columns, or two rows of ten where they won't fit.
+            ViewThatFits(in: .horizontal) {
+                SegmentStrip(cells: cells, unitName: "column", axis: .columns, cellHeight: 150)
+                SegmentStrip(cells: cells, unitName: "column", rowLength: 10, cellHeight: 72)
+            }
         case .goveeUplighter:
             uplighter
         case .goveeStringPods:
-            pods
+            // The hanging string, or plain numbered rows on a narrow screen.
+            ViewThatFits(in: .horizontal) {
+                pods
+                SegmentStrip(cells: cells, unitName: "pod", rowLength: 5, cellHeight: 26)
+            }
         case .goveeGlideBars:
             GlideChainPanel(device: device, state: state)
         case .goveeStripS:
@@ -132,39 +148,47 @@ struct GoveeHeroPanel: View {
 
     /// H60B0: three stacked lamps on a pole, named by the profile.
     private var uplighter: some View {
-        HStack(alignment: .center, spacing: PolarSpacing.xxl) {
-            VStack(spacing: 10) {
-                ForEach(cells.indices, id: \.self) { index in
-                    GlowingOrb(color: cells[index].color, level: device.brightness,
-                               isOn: cells[index].isOn, silhouette: .lamp, size: 54)
-                }
-                Rectangle().fill(Polar.wall).frame(width: 3, height: 26)
-                Capsule().fill(Polar.wall).frame(width: 46, height: 6)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: PolarSpacing.xxl) { uplighterDrawing; uplighterZones }
+            VStack(spacing: PolarSpacing.md) { uplighterDrawing; uplighterZones }
+        }
+    }
+
+    private var uplighterDrawing: some View {
+        VStack(spacing: 10) {
+            ForEach(cells.indices, id: \.self) { index in
+                GlowingOrb(color: cells[index].color, level: device.brightness,
+                           isOn: cells[index].isOn, silhouette: .lamp, size: 54)
             }
-            .frame(width: 120)
-            VStack(alignment: .leading, spacing: PolarSpacing.sm) {
-                ForEach(cells.indices, id: \.self) { index in
-                    HStack(spacing: PolarSpacing.sm) {
-                        Text("\(index + 1)")
-                            .font(.polarMono(13, weight: .bold))
-                            .foregroundStyle(Polar.meter)
-                        Text(profile.zoneName(index))
-                            .font(.polarUI(14, weight: .semibold))
-                        Spacer()
-                        Label(cells[index].isOn ? "On" : "Off",
-                              systemImage: cells[index].isOn ? "circle.fill" : "circle")
-                            .font(.polarUI(12, weight: .semibold))
-                            .foregroundStyle(cells[index].isOn ? Polar.mint : Polar.meter)
-                    }
-                    .padding(.horizontal, PolarSpacing.sm)
-                    .padding(.vertical, PolarSpacing.xs)
-                    .background(Polar.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                if let limit = profile.simultaneousZoneLimit {
-                    Text("This lamp lights \(limit) of its \(state.segmentCount) zones at a time.")
-                        .font(.polarUI(12))
+            Rectangle().fill(Polar.wall).frame(width: 3, height: 26)
+            Capsule().fill(Polar.wall).frame(width: 46, height: 6)
+        }
+        .frame(width: 120)
+    }
+
+    private var uplighterZones: some View {
+        VStack(alignment: .leading, spacing: PolarSpacing.sm) {
+            ForEach(cells.indices, id: \.self) { index in
+                HStack(spacing: PolarSpacing.sm) {
+                    Text("\(index + 1)")
+                        .font(.polarMono(13, weight: .bold))
                         .foregroundStyle(Polar.meter)
+                    Text(profile.zoneName(index))
+                        .font(.polarUI(14, weight: .semibold))
+                    Spacer()
+                    Label(cells[index].isOn ? "On" : "Off",
+                          systemImage: cells[index].isOn ? "circle.fill" : "circle")
+                        .font(.polarUI(12, weight: .semibold))
+                        .foregroundStyle(cells[index].isOn ? Polar.mint : Polar.meter)
                 }
+                .padding(.horizontal, PolarSpacing.sm)
+                .padding(.vertical, PolarSpacing.xs)
+                .background(Polar.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if let limit = profile.simultaneousZoneLimit {
+                Text("This lamp lights \(limit) of its \(state.segmentCount) zones at a time.")
+                    .font(.polarUI(12))
+                    .foregroundStyle(Polar.meter)
             }
         }
     }

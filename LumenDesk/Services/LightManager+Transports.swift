@@ -109,6 +109,10 @@ extension LightManager: LIFXClientDelegate {
                 // them whichever reply reveals it first.
                 self.matrixBeforeReading[device.id] = previous
             }
+            if let previous, previous.isActive, previous.showsSameZones(as: matrix) {
+                // The one layout LumenDesk can read back.
+                self.commandCoordinator.confirmLayout(deviceID: device.id)
+            }
             self.lifxMatrixStates[device.id] = matrix
             if previous?.productID != matrix.productID || previous?.width != matrix.width || previous?.height != matrix.height {
                 self.musicFixtureCache.removeAll()

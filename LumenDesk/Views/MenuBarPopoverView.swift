@@ -82,7 +82,7 @@ struct MenuBarPopoverView: View {
         .foregroundStyle(Polar.chalk)
         .background(Polar.deck)
         .onAppear { selectFirstRoomIfNeeded() }
-        .managedActionConfirmations(manager)
+        .managedActionConfirmations(manager, window: .menuBar)
     }
 
     // MARK: Header
@@ -112,7 +112,7 @@ struct MenuBarPopoverView: View {
                 if manager.isScanning {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button { manager.scan() } label: { Image(systemName: "arrow.clockwise") }
+                    Button { manager.findLights() } label: { Image(systemName: "arrow.clockwise") }
                         .help("Refresh network")
                         .accessibilityLabel("Refresh network")
                 }

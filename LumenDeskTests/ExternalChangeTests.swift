@@ -30,6 +30,16 @@ final class ExternalChangeTests: XCTestCase {
                        noticedAt: after.confirmedAt, evidence: evidence)
     }
 
+    /// Waits for a command to leave. A reading that arrives before then cannot
+    /// have been caused by it, so it no longer confirms it.
+    @MainActor
+    private func sent(_ device: LightDevice, by manager: LightManager) async throws {
+        for _ in 0..<100 where manager.commandState(for: device.id).phase != .sending {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(manager.commandState(for: device.id).phase, .sending)
+    }
+
     // MARK: - What changed
 
     func testDifferencesNameEveryChannelThatMoved() {
@@ -187,6 +197,7 @@ final class ExternalChangeTests: XCTestCase {
         XCTAssertTrue(manager.canUndo)
 
         // The light reports what it was sent: confirmed, not a new change.
+        try await sent(device, by: manager)
         try await report(readingA, to: manager)
         XCTAssertNil(manager.externalChanges[device.id])
         XCTAssertFalse(manager.commandPendingIDs.contains(device.id))
@@ -315,6 +326,7 @@ final class ExternalChangeTests: XCTestCase {
                        "The colour command alone would bring the light back in RGB")
 
         // White at that temperature confirms it.
+        try await sent(device, by: manager)
         try await report(r: 255, g: 255, b: 255, kelvin: 2_700)
         XCTAssertFalse(manager.commandPendingIDs.contains(device.id))
         XCTAssertNil(manager.externalChanges[device.id])

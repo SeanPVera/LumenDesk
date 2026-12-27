@@ -160,6 +160,13 @@ enum FixtureRole: String, Codable, CaseIterable, Identifiable {
         case .off: return "Left out of this show without changing its current state."
         }
     }
+
+    /// The roles a light may be given now. A running show holds the opening
+    /// state of exactly the lights it started with, so none can join or leave.
+    static func selectable(whileRunning isRunning: Bool, current: FixtureRole) -> [FixtureRole] {
+        guard isRunning else { return allCases }
+        return current == .off ? [.off] : allCases.filter { $0 != .off }
+    }
 }
 
 struct MusicPaletteColor: Codable, Equatable, Hashable, Identifiable {

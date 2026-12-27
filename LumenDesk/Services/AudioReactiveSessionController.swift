@@ -202,19 +202,17 @@ final class AudioReactiveSessionController: ObservableObject {
             // System capture reports failure on main, as it does start results.
             // Handle it before a subsequent restart can change the generation.
             MainActor.assumeIsolated {
-                guard let self, self.canRestartSystemAudio else { return }
+                guard let self, self.interruptibleCapture != nil else { return }
                 self.sourceStatus = .unavailable
                 self.inputHealth = .stalled
                 self.publishPlaybackState(false)
             }
         }
         captureService.onCaptureCanResume = { [weak self] in
-            // The iOS microphone is free again after a call, Siri or a route
-            // change. Rooms and their saved lighting never left; reconnect them.
-            MainActor.assumeIsolated {
-                guard let self, self.canRestartSystemAudio else { return }
-                self.restartSystemAudio()
-            }
+            // iOS audio is free again after a call, Siri or a route change.
+            // Rooms and their saved lighting never left; reconnect them to
+            // the source they were on, never to a different one.
+            MainActor.assumeIsolated { self?.reconnectInterruptedCapture() }
         }
         subscriptionToken = captureService.subscribe { [weak self] snapshot in
             Task { @MainActor in
@@ -295,7 +293,7 @@ final class AudioReactiveSessionController: ObservableObject {
                     if let analysis = self.captureService.makeAnalysisFileReader() {
                         self.beatMaps.beginFile(reader: analysis.file, key: analysis.key)
                     }
-                case .needsScreenRecording:
+                case .needsScreenRecording, .needsMicrophone:
                     self.removeFailedSession(scope)
                     self.sourceStatus = .permissionDenied
                 case .unavailable:
@@ -331,6 +329,29 @@ final class AudioReactiveSessionController: ObservableObject {
     func canStartCapture(_ capture: MusicCapturePreference, replacing scope: LightScope) -> Bool {
         sessions.allSatisfy { key, session in
             key == scope || session.synthetic || session.capture == capture
+        }
+    }
+
+    /// The shared source when it is one the system can interrupt and give
+    /// back. MIDI clock isn't: it simply stops ticking.
+    var interruptibleCapture: MusicCapturePreference? {
+        sessions.values.first { !$0.synthetic && $0.capture != .midiClock }?.capture
+    }
+
+    private func reconnectInterruptedCapture() {
+        switch interruptibleCapture {
+        case .platformDefault?:
+            restartSystemAudio()
+        case .file(let url)?:
+            guard sourceStatus != .requestingPermission else { return }
+            sourceStatus = .requestingPermission
+            captureService.startFromFile(url: url) { [weak self] result in
+                guard let self, self.interruptibleCapture == .file(url) else { return }
+                self.sourceStatus = result == .started ? .filePlayback : .unavailable
+                if result == .started { self.sourceActiveSince = self.now() }
+            }
+        case .midiClock?, nil:
+            break
         }
     }
 
@@ -499,7 +520,7 @@ final class AudioReactiveSessionController: ObservableObject {
             #endif
             sourceActiveSince = now()
             refreshPlaybackFollowing()
-        case .needsScreenRecording:
+        case .needsScreenRecording, .needsMicrophone:
             if let scope { removeFailedSession(scope) }
             sourceStatus = .permissionDenied
         case .unavailable:

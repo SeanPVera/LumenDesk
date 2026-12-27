@@ -132,6 +132,45 @@ jobs:
           path: ${{ runner.temp }}/LumenDesk-Direction-A-Visual-QA
           if-no-files-found: warn
 
+  ios-ui-smoke:
+    name: iOS UI smoke tests
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      # The app runs over simulated lights and its own storage; see
+      # LumenDesk/Services/UITestFixture.swift. The narrowest iPhone the
+      # runner has is the one most likely to clip something.
+      - name: Run touch tests in a simulator
+        shell: bash
+        run: |
+          UDID="$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          found = [d for r, ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")]
+          found.sort(key=lambda d: (not d["name"].startswith("iPhone SE"), d["name"]))
+          print(found[0]["udid"])')"
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme LumenDeskUITests \
+            -configuration "$CONFIGURATION" \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData/iOS-UI" \
+            -resultBundlePath "$RUNNER_TEMP/iOS-UI.xcresult" \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=NO \
+            test
+
+      - name: Keep the result bundle of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ui-smoke-results
+          path: ${{ runner.temp }}/iOS-UI.xcresult
+          if-no-files-found: warn
+
   package-ios:
     name: Package iOS IPA
     runs-on: macos-15

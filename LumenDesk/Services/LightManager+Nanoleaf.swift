@@ -14,6 +14,10 @@ extension LightManager {
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
             self.nanoleafCandidates = candidates
         }
+        nanoleaf.onDiscoveryDenied = { [weak self] in
+            guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
+            self.localNetworkDenied = true
+        }
         nanoleaf.onDiscoveryError = { [weak self] message in
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
             if self.nanoleafDiscoveryError != message {

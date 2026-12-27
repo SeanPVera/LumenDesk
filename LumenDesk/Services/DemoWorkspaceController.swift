@@ -50,6 +50,8 @@ final class DemoWorkspaceController {
         var napPhase: NapPhase
         var napSnapshotBrightness: [String: Double]
         var activeEffects: [LightScope: String]
+        /// The Live shows among them, each with the source it was using.
+        var liveShows: [LiveShow]
         var activityEvents: [ActivityEvent]
         var lastSceneResult: SceneApplicationResult?
         var favoriteOrder: [FavoriteReference]
@@ -61,12 +63,18 @@ final class DemoWorkspaceController {
         var lastActionSummary: String?
         var rehearsalSnapshot: [LightRuntimeSnapshot]
         var rehearsalSceneID: UUID?
+        var lookPreview: LookPreview?
         var goveeSegmentStates: [String: GoveeSegmentState]
         var goveeSegmentPresets: [GoveeSegmentPreset]
+        var goveeSegmentDrafts: [String: GoveeSegmentState]
+        var lifxMatrixDrafts: [String: LIFXMatrixState]
         var lifxMatrixStates: [String: LIFXMatrixState]
         var musicModeConfiguration: MusicModeConfiguration
         var fixtureTopologies: [String: FixtureTopology]
         var customNames: [String: String]
+        var knownFixtures: [String: KnownFixture]
+        var recentlyDeleted: [DeletedItem]
+        var roomMusicPresets: [String: MusicModePreset]
         var favoriteRoomIDs: Set<UUID>
         var favoriteSceneIDs: Set<UUID>
         var customBrightnessPresets: [Double]
@@ -134,6 +142,7 @@ final class DemoWorkspaceController {
         restored.isScanning = false
         restored.rehearsalSnapshot = []
         restored.rehearsalSceneID = nil
+        restored.lookPreview = nil
         return restored
     }
 
@@ -233,11 +242,16 @@ final class DemoWorkspaceController {
         workspace.favoriteOrder = []
 
         workspace.customNames = [:]
+        workspace.knownFixtures = [:]
+        workspace.recentlyDeleted = []
+        workspace.roomMusicPresets = [:]
         workspace.collapsedRooms = []
         workspace.whiteModeDeviceIDs = []
         workspace.customBrightnessPresets = []
         workspace.goveeSegmentStates = [:]
         workspace.goveeSegmentPresets = []
+        workspace.goveeSegmentDrafts = [:]
+        workspace.lifxMatrixDrafts = [:]
         workspace.segmentPreviewIDs = []
         workspace.lifxMatrixStates = [
             workspace.devices[0].id: .demoLuna(brightness: workspace.devices[0].brightness)
@@ -263,10 +277,12 @@ final class DemoWorkspaceController {
         workspace.lastActionSummary = nil
         workspace.rehearsalSnapshot = []
         workspace.rehearsalSceneID = nil
+        workspace.lookPreview = nil
         workspace.commandState = CommandCoordinator.State()
         workspace.discoveryChanges = []
         workspace.newlyDiscoveredIDs = []
         workspace.activeEffects = [:]
+        workspace.liveShows = []
         workspace.napPhase = .inactive
         workspace.napSnapshotBrightness = [:]
         workspace.undoStack = []

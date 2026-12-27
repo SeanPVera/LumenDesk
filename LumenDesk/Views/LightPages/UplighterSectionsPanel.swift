@@ -90,7 +90,7 @@ struct UplighterSectionsPanel: View {
         return VStack(alignment: .leading, spacing: PolarSpacing.sm) {
             HStack(spacing: 8) {
                 Image(systemName: section.symbol)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.polarUI(15, weight: .semibold))
                     .foregroundStyle(lit ? zone.color : Polar.meter)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
@@ -155,7 +155,7 @@ struct UplighterSectionsPanel: View {
     }
 
     private func swatchRow(_ section: Section) -> some View {
-        HStack(spacing: 6) {
+        SwatchFlow {
             ForEach(FixtureColorSwatches.values.dropFirst(3), id: \.label) { swatch in
                 Button {
                     var next = state
@@ -167,6 +167,7 @@ struct UplighterSectionsPanel: View {
                         .fill(swatch.color)
                         .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
                         .frame(width: 20, height: 20)
+                        .lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
                 }
                 .buttonStyle(PolarSwatchButtonStyle())
                 .help("\(profile.zoneName(section.zoneIndex)) \(swatch.label)")
@@ -176,7 +177,7 @@ struct UplighterSectionsPanel: View {
     }
 
     private func whiteRow(_ section: Section, current: Int?) -> some View {
-        HStack(spacing: 6) {
+        SwatchFlow {
             ForEach(GoveeSegmentEditorView.whitePoints(in: GoveeProtocol.uplighterKelvinRange), id: \.self) { kelvin in
                 let chosen = current == kelvin
                 Button {
@@ -195,9 +196,11 @@ struct UplighterSectionsPanel: View {
                             .font(.polarMono(9))
                             .foregroundStyle(Polar.meter)
                     }
+                    .lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
                 }
                 .buttonStyle(PolarSwatchButtonStyle())
                 .accessibilityLabel("\(profile.zoneName(section.zoneIndex)) white \(kelvin) kelvin")
+                .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
     }

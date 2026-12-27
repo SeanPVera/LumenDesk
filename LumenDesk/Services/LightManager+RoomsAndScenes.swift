@@ -20,6 +20,37 @@ extension LightManager {
         room.lightIDs.compactMap { devicesByID[$0] }
     }
 
+    /// Lights saved in this room that have not been found since launch. They
+    /// keep their name and place; nothing is claimed about their state.
+    func missingFixtures(in room: Room) -> [MissingFixture] {
+        let looking = isScanning || lastScanDate == nil
+        return room.lightIDs.filter { devicesByID[$0] == nil }.map { id in
+            let known = knownFixtures[id]
+            return MissingFixture(
+                id: id,
+                name: customNames[id] ?? known?.name ?? MissingFixture.fallbackName(for: id),
+                lastSeen: known?.lastSeen,
+                isStillLooking: looking
+            )
+        }
+    }
+
+    /// Everything known about lights a room or Look still refers to, brought
+    /// up to date with the lights met so far.
+    func rememberedFixtures() -> [String: KnownFixture] {
+        var known = knownFixtures.filter { isReferenced($0.key) }
+        for device in devices where isReferenced(device.id) {
+            known[device.id] = KnownFixture(name: device.name, brand: device.brand.rawValue,
+                                            sku: device.sku, lastSeen: device.lastSeen)
+        }
+        return known
+    }
+
+    func isReferenced(_ deviceID: String) -> Bool {
+        rooms.contains { $0.lightIDs.contains(deviceID) }
+            || scenes.contains { $0.snapshots[deviceID] != nil }
+    }
+
     func createRoom(name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -40,20 +71,37 @@ extension LightManager {
         confirmationCoordinator.request(
             .init(
                 title: "Delete “\(room.name)”?",
-                message: "The room will be removed, but its lights will remain available and the deletion can be undone.",
+                message: "\(deletionConsequence(for: room)) You can restore the room from Settings \u{203A} Backup.",
                 confirmTitle: "Delete Room",
-                role: .destructive
+                role: .destructive,
+                requirement: .always
             ),
             action: { [weak self] in self?.performDeleteRoom(roomID) }
         )
     }
 
+    /// Names the lights a deletion leaves without a room.
+    private func deletionConsequence(for room: Room) -> String {
+        let names = devices(in: room).map(\.label) + missingFixtures(in: room).map(\.name)
+        guard !names.isEmpty else { return "The room is empty." }
+        let shown = names.prefix(3).joined(separator: ", ")
+        let rest = names.count > 3 ? " and \(names.count - 3) more" : ""
+        return "\(shown)\(rest) will have no room. \(names.count == 1 ? "It keeps its" : "They keep their") name and current light."
+    }
+
     func performDeleteRoom(_ roomID: UUID) {
         guard let idx = rooms.firstIndex(where: { $0.id == roomID }) else { return }
-        stopEffect(scope: .room(roomID))
         let deleted = rooms[idx]
+        guard let saved = reportingFailure({
+            try commitDurably { state in
+                state.rooms.removeAll { $0.id == roomID }
+                state.rememberDeleted(DeletedItem(room: deleted, position: idx))
+            }
+        }) else { return }
+        stopEffect(scope: .room(roomID))
         lastDeletedRoom = (room: deleted, index: idx)
-        rooms.remove(at: idx)
+        rooms = saved.rooms
+        recentlyDeleted = saved.recentlyDeleted
         reconcileFavoriteOrder()
         recomputeCanUndo()
         publishError("\u{201C}\(deleted.name)\u{201D} deleted.") {
@@ -62,15 +110,67 @@ extension LightManager {
     }
 
     func undoDeleteRoom() {
-        guard let (room, index) = lastDeletedRoom else { return }
-        let insertAt = min(index, rooms.count)
-        rooms.insert(room, at: insertAt)
-        lastDeletedRoom = nil
+        guard let (room, _) = lastDeletedRoom else { return }
+        guard let item = recentlyDeleted.first(where: { $0.room?.id == room.id }) else {
+            lastDeletedRoom = nil
+            recomputeCanUndo()
+            return
+        }
+        restoreDeleted(item)
+    }
+
+    /// Puts a deleted room or Look back where it was: a room with its lights
+    /// and their places, a Look with its earlier versions. Lights that have
+    /// moved to another room since stay there.
+    func restoreDeleted(_ item: DeletedItem) {
+        guard recentlyDeleted.contains(where: { $0.id == item.id }) else { return }
+        var movedOn = 0
+        guard let saved = reportingFailure({
+            try commitDurably { state in
+                state.recentlyDeleted.removeAll { $0.id == item.id }
+                if var room = item.room, !state.rooms.contains(where: { $0.id == room.id }) {
+                    let elsewhere = Set(state.rooms.flatMap(\.lightIDs))
+                    movedOn = room.lightIDs.filter(elsewhere.contains).count
+                    room.lightIDs.removeAll(where: elsewhere.contains)
+                    // Its old block may have been taken on the plan board.
+                    if state.rooms.contains(where: { other in
+                        room.planFrame.map { other.planFrame?.intersects($0) == true } ?? false
+                    }) { room.planFrame = nil }
+                    state.rooms.insert(room, at: min(item.position, state.rooms.count))
+                    PlanLayout.fillMissingFrames(&state.rooms)
+                }
+                if let look = item.look, !state.scenes.contains(where: { $0.id == look.id }) {
+                    state.scenes.insert(look, at: min(item.position, state.scenes.count))
+                }
+            }
+        }) else { return }
+        rooms = saved.rooms
+        scenes = saved.scenes
+        recentlyDeleted = saved.recentlyDeleted
+        if lastDeletedRoom?.room.id == item.room?.id { lastDeletedRoom = nil }
+        if lastDeletedScene?.scene.id == item.look?.id { lastDeletedScene = nil }
         reconcileFavoriteOrder()
         recomputeCanUndo()
-        persistApplicationState()
         commandError = nil
         commandErrorUndo = nil
+        lastActionSummary = "Restored \u{201C}\(item.name)\u{201D}"
+            + (movedOn > 0 ? ". \(movedOn) light\(movedOn == 1 ? " is" : "s are") in another room now and stayed there." : "")
+        logActivity(.system, title: "\(item.kind) restored", detail: item.name)
+    }
+
+    /// Commits Add lights in one write, or throws and leaves every room as it
+    /// was. Returns the room to open.
+    func commitRoomSetup(_ draft: RoomSetupDraft) throws -> UUID? {
+        guard let destinationID = draft.destinationID else { return nil }
+        let saved = try commitDurably { draft.apply(to: &$0) }
+        rooms = saved.rooms
+        customNames = saved.customNames
+        for id in draft.names.keys { device(withID: id)?.customName = customNames[id] }
+        if !draft.names.isEmpty { sortDevices() }
+        if let room = rooms.first(where: { $0.id == destinationID }) {
+            logActivity(.system, title: "Room set up", detail: "\(room.name): \(room.lightIDs.count) lights")
+        }
+        return destinationID
     }
 
     func moveRooms(from offsets: IndexSet, to destination: Int) {
@@ -126,16 +226,7 @@ extension LightManager {
     /// does not rearrange the home you learned in January.
     func ensurePlanLayout() {
         guard rooms.contains(where: { $0.planFrame == nil }) else { return }
-
-        var occupied: [RoomPlanFrame] = rooms.compactMap(\.planFrame)
-        for index in rooms.indices where rooms[index].planFrame == nil {
-            let span = PlanLayout.defaultSpan(fixtureCount: rooms[index].lightIDs.count)
-            let frame = PlanLayout.firstFreeFrame(width: span.width, height: span.height,
-                                                  among: occupied)
-                ?? RoomPlanFrame(column: 0, row: occupied.map(\.maxRow).max() ?? 0)
-            rooms[index].planFrame = frame
-            occupied.append(frame)
-        }
+        PlanLayout.fillMissingFrames(&rooms)
         persistApplicationState()
     }
 
@@ -169,12 +260,7 @@ extension LightManager {
     /// deterministic default so a room draws correctly before anyone has
     /// dragged a single dot.
     func planAnchor(for lightID: String, in room: Room) -> PlanAnchor {
-        if let stored = room.fixtureAnchors[lightID] { return stored }
-        guard let index = room.lightIDs.firstIndex(of: lightID) else {
-            return PlanAnchor(x: 0.5, y: 0.5)
-        }
-        let defaults = PlanLayout.defaultAnchors(count: room.lightIDs.count)
-        return defaults.indices.contains(index) ? defaults[index] : PlanAnchor(x: 0.5, y: 0.5)
+        room.anchor(for: lightID)
     }
 
     func setPlanAnchor(
@@ -243,8 +329,13 @@ extension LightManager {
         }
     }
 
+    // MARK: Restoring a backup
+
     @discardableResult
-    func importRoomsData(_ data: Data) -> Bool {
+    func importRoomsData(_ data: Data, fileName: String = "Backup") -> Bool {
+        var report = validateConfigurationImport(data, fileName: fileName)
+        defer { importReport = report }
+        guard report.outcome == .ready else { return false }
         do {
             let importedState = try persistenceStore.importingConfiguration(
                 from: data,
@@ -253,45 +344,63 @@ extension LightManager {
             if demoWorkspaceController.allowsLivePersistence {
                 // Persist the fully validated candidate atomically before
                 // replacing any live in-memory configuration.
-                try persistenceStore.save(importedState)
+                try writeState(importedState)
             }
             applyPersistedApplicationState(importedState)
             for device in devices {
                 device.customName = customNames[device.id]
             }
             sortDevices()
-            reportImportMatchStatus(roomCount: rooms.count)
+            report.outcome = .restored
+            statusMessage = "\(report.title). \(report.detail)"
+            logActivity(.system, title: "Backup restored", detail: report.detail)
             return true
         } catch {
-            statusMessage = "Import failed — that file isn’t a valid LumenDesk configuration."
+            report.outcome = .notSaved(DurableSaveError.storage(error.localizedDescription).localizedDescription)
+            statusMessage = "\(report.title). \(report.detail)"
+            logActivity(.system, title: "Backup not restored", detail: report.detail, isFailure: true)
             return false
         }
     }
 
+    /// Reads a backup without changing anything, and says what is in it.
+    func validateConfigurationImport(_ data: Data, fileName: String) -> ConfigurationImportReport {
+        do {
+            let candidate = try persistenceStore.importingConfiguration(from: data, into: persistedApplicationState())
+            let saved = Set(candidate.rooms.flatMap(\.lightIDs)).union(candidate.scenes.flatMap { $0.snapshots.keys })
+            let known = saved.intersection(devices.map(\.id)).count
+            return ConfigurationImportReport(fileName: fileName, outcome: .ready,
+                                             rooms: candidate.rooms.count, looks: candidate.scenes.count,
+                                             matchedLights: known, missingLights: saved.count - known)
+        } catch PersistenceStore.ImportError.unsupportedSchemaVersion(let version) {
+            return ConfigurationImportReport(fileName: fileName, outcome: .newerVersion(version))
+        } catch {
+            return ConfigurationImportReport(fileName: fileName, outcome: .unreadable)
+        }
+    }
+
+    /// Checks the file first, so a bad one is reported at once and a good one
+    /// says exactly what it will bring before anything is replaced.
     func requestConfigurationImport(_ data: Data, fileName: String) {
+        let report = validateConfigurationImport(data, fileName: fileName)
+        importReport = report
+        guard report.outcome == .ready else {
+            logActivity(.system, title: "Backup rejected", detail: "\(report.title). \(report.detail)", isFailure: true)
+            return
+        }
         let roomWord = rooms.count == 1 ? "room" : "rooms"
-        let sceneWord = scenes.count == 1 ? "scene" : "scenes"
+        let sceneWord = scenes.count == 1 ? "Look" : "Looks"
         confirmationCoordinator.request(
             .init(
-                title: "Replace Current Configuration?",
-                message: "Importing “\(fileName)” will overwrite \(rooms.count) \(roomWord) and \(scenes.count) \(sceneWord), along with favorites, custom names, and saved segment layouts. This cannot be undone.",
-                confirmTitle: "Import Configuration",
+                title: "Replace your rooms and Looks?",
+                message: "“\(fileName)” holds \(report.detail) Restoring it replaces your \(rooms.count) \(roomWord) and \(scenes.count) \(sceneWord), along with favorites, light names and saved layouts. This can’t be undone; back up first if you might want them again.",
+                confirmTitle: "Replace and Restore",
                 role: .destructive,
                 requirement: .always
             ),
-            action: { [weak self] in _ = self?.importRoomsData(data) }
+            action: { [weak self] in _ = self?.importRoomsData(data, fileName: fileName) },
+            onCancel: { [weak self] in self?.importReport?.outcome = .cancelled }
         )
-    }
-
-    func reportImportMatchStatus(roomCount: Int) {
-        let importedIDs = Set(rooms.flatMap { $0.lightIDs })
-        let knownIDs = Set(devices.map { $0.id })
-        let missing = importedIDs.subtracting(knownIDs).count
-        if missing > 0 {
-            statusMessage = "Imported \(roomCount) room\(roomCount == 1 ? "" : "s"); \(missing) saved light\(missing == 1 ? "" : "s") not currently discovered."
-        } else {
-            statusMessage = "Imported \(roomCount) room\(roomCount == 1 ? "" : "s") and matched all saved lights."
-        }
     }
 
 }
@@ -368,9 +477,10 @@ extension LightManager {
                 nanoleafDesign: d.brand == .nanoleaf ? shapes.showingDesign(for: d.id) : nil
             )
         }
-        scenes.append(LightingScene(name: trimmed, snapshots: snapshots))
-        persistApplicationState()
-        logActivity(.scene, title: "Scene captured", detail: "\(trimmed): \(snapshots.count) lights")
+        reportingFailure {
+            try commitNewLook(LightingScene(name: trimmed, snapshots: snapshots))
+            logActivity(.scene, title: "Scene captured", detail: "\(trimmed): \(snapshots.count) lights")
+        }
     }
 
     /// Direction A's durable room composition. `LightingScene` remains the
@@ -378,6 +488,11 @@ extension LightManager {
     /// now presents the object consistently as a Look.
     @discardableResult
     func captureLook(name: String, deviceIDs: Set<String>) -> LightingScene? {
+        reportingFailure { try commitCapturedLook(name: name, deviceIDs: deviceIDs) }
+    }
+
+    /// `captureLook` for a caller that keeps the name and offers a retry.
+    func commitCapturedLook(name: String, deviceIDs: Set<String>) throws -> LightingScene? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let targets = devices.filter { deviceIDs.contains($0.id) }
         guard !trimmed.isEmpty, !targets.isEmpty else { return nil }
@@ -399,8 +514,7 @@ extension LightManager {
             )
         }
         let look = LightingScene(name: trimmed, snapshots: snapshots)
-        scenes.append(look)
-        persistApplicationState()
+        try commitNewLook(look)
         lastActionSummary = "Saved Look “\(trimmed)”"
         logActivity(.scene, title: "Look saved", detail: "\(trimmed): \(snapshots.count) fixtures")
         return look
@@ -435,7 +549,8 @@ extension LightManager {
         paletteAssignments: [String: Int]? = nil,
         spatialField: SpatialFieldVector = .themeDefault,
         transitionDuration: TimeInterval = 1.8,
-        updating previewID: UUID? = nil
+        updating previewID: UUID? = nil,
+        owner: LookPreviewOwner = .rehearsal
     ) -> UUID? {
         // A delayed composer edit must never restart a preview after Restore,
         // Apply, dismissal, or another owner has ended/replaced its session.
@@ -447,26 +562,17 @@ extension LightManager {
         // `devices(in:)` preserves the room's explicit fixture order. Filtering
         // the global discovery array here would make a composed gradient land
         // on different fixtures than the room-ordered visual preview.
-        let targets = devices(in: scope).filter { deviceIDs.contains($0.id) }
-        guard !targets.isEmpty else {
-            stopSceneRehearsal(restore: true)
-            publishError("Select at least one fixture to preview this Look.")
-            return nil
-        }
-        let targetIDs = Set(targets.map(\.id))
-        cancelIdentifications(deviceIDs: targetIDs, restore: true)
-        let inherited = stopEffects(touching: targetIDs)
-        cancelPendingBrightness(deviceIDs: targetIDs)
-        // A queued solid-colour write must not land after an immediate panel
-        // or matrix write and flatten the new brush back to one colour.
-        commandCoordinator.cancel(deviceIDs: targetIDs)
-        let originals = Dictionary(rehearsalSnapshot.map { ($0.deviceID, $0) },
-                                   uniquingKeysWith: { first, _ in first })
+        let requested = devices(in: scope).filter { deviceIDs.contains($0.id) }
+        let superseded = lookPreview?.supersededIDs ?? []
+        let targets = requested.filter { !$0.isStale && !superseded.contains($0.id) }
         // Refresh the composition in place. Only lights leaving the scope
         // are restored; included lights keep their true opening snapshot.
-        restoreDeviceStates(rehearsalSnapshot.filter { !targetIDs.contains($0.deviceID) })
-        rehearsalSnapshot = targets.map { originals[$0.id] ?? inherited[$0.id] ?? snapshot($0) }
-        if previewID == nil { rehearsalSceneID = UUID() }
+        guard beginOrUpdatePreview(on: targets, requested: Set(requested.map(\.id)),
+                                   owner: owner, name: theme.name) else {
+            publishError(previewEligibility(for: Set(requested.map(\.id))).reason
+                         ?? "Select at least one light to preview this theme.")
+            return nil
+        }
 
         let plan = plannedLook(
             theme,
@@ -481,7 +587,7 @@ extension LightManager {
             guard let fixturePlan = plans[device.id] else { continue }
             applyThemePlan(fixturePlan, to: device, transitionDuration: transitionDuration)
         }
-        var summary = "Previewing “\(theme.name)”"
+        var summary = "Previewing “\(theme.name)” on \(targets.count) light\(targets.count == 1 ? "" : "s")"
         if let adaptation = lookAdaptationSummary(
             theme,
             deviceIDs: deviceIDs,
@@ -569,12 +675,13 @@ extension LightManager {
             )
         }
 
-        let look = LightingScene(name: trimmed, snapshots: snapshots)
-        scenes.append(look)
-        persistApplicationState()
-        lastActionSummary = "Saved Look “\(trimmed)”"
-        logActivity(.scene, title: "Look saved", detail: "\(trimmed): \(snapshots.count) fixtures")
-        return look
+        return reportingFailure {
+            let look = LightingScene(name: trimmed, snapshots: snapshots)
+            try commitNewLook(look)
+            lastActionSummary = "Saved Look “\(trimmed)”"
+            logActivity(.scene, title: "Look saved", detail: "\(trimmed): \(snapshots.count) fixtures")
+            return look
+        }
     }
 
     /// Plain-language, capability-aware disclosure for the composer.
@@ -635,7 +742,7 @@ extension LightManager {
         confirmationCoordinator.request(
             .init(
                 title: "Delete “\(scene.name)” everywhere?",
-                message: "The Look will be removed from every room shelf where it appears. You can undo the deletion afterward.",
+                message: "The Look will be removed from every room shelf where it appears. No light changes. You can restore it from Settings \u{203A} Backup.",
                 confirmTitle: "Delete Everywhere",
                 role: .destructive,
                 requirement: .always
@@ -647,40 +754,52 @@ extension LightManager {
     func performDeleteScene(_ sceneID: UUID) {
         guard let idx = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
         let deleted = scenes[idx]
+        guard let saved = reportingFailure({
+            try commitDurably { state in
+                state.scenes.removeAll { $0.id == sceneID }
+                state.favoriteSceneIDs.remove(sceneID)
+                state.rememberDeleted(DeletedItem(look: deleted, position: idx))
+            }
+        }) else { return }
         lastDeletedScene = (scene: deleted, index: idx)
-        scenes.remove(at: idx)
-        favoriteSceneIDs.remove(sceneID)
+        scenes = saved.scenes
+        favoriteSceneIDs = saved.favoriteSceneIDs
+        recentlyDeleted = saved.recentlyDeleted
         reconcileFavoriteOrder()
         recomputeCanUndo()
         publishError("Look “\(deleted.name)” deleted.") { self.undoDeleteScene() }
     }
 
     func undoDeleteScene() {
-        guard let (scene, index) = lastDeletedScene else { return }
-        scenes.insert(scene, at: min(index, scenes.count))
-        lastDeletedScene = nil
-        recomputeCanUndo()
-        persistApplicationState()
-        commandError = nil
-        commandErrorUndo = nil
+        guard let (scene, _) = lastDeletedScene else { return }
+        guard let item = recentlyDeleted.first(where: { $0.look?.id == scene.id }) else {
+            lastDeletedScene = nil
+            recomputeCanUndo()
+            return
+        }
+        restoreDeleted(item)
     }
 
     func renameScene(_ sceneID: UUID, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let idx = scenes.firstIndex(where: { $0.id == sceneID }) else { return }
-        scenes[idx].name = trimmed
-        persistApplicationState()
+        guard !trimmed.isEmpty, scenes.contains(where: { $0.id == sceneID }) else { return }
+        reportingFailure {
+            scenes = try commitDurably { state in
+                for index in state.scenes.indices where state.scenes[index].id == sceneID {
+                    state.scenes[index].name = trimmed
+                }
+            }.scenes
+        }
     }
 
-    func updateScene(_ draft: LightingScene, revisionLabel: String = "Before edit") {
-        guard let index = scenes.firstIndex(where: { $0.id == draft.id }) else { return }
+    @discardableResult
+    func updateScene(_ draft: LightingScene, revisionLabel: String = "Before edit") -> Bool {
+        guard scenes.contains(where: { $0.id == draft.id }) else { return false }
         if rehearsalSceneID == draft.id { stopSceneRehearsal(restore: true) }
-        sceneRevisions.insert(SceneRevision(scene: scenes[index], label: revisionLabel), at: 0)
-        sceneRevisions = Array(sceneRevisions.prefix(60))
-        scenes[index] = draft
-        sceneDrafts.removeValue(forKey: draft.id)
-        persistApplicationState()
-        lastActionSummary = "Saved \(draft.name) — restore previous versions from scene History"
+        return reportingFailure {
+            try commitSceneUpdate(draft, revisionLabel: revisionLabel)
+            return true
+        } ?? false
     }
 
     func revisions(for sceneID: UUID) -> [SceneRevision] { sceneRevisions.filter { $0.sceneID == sceneID } }
@@ -695,13 +814,20 @@ extension LightManager {
         persistApplicationState()
     }
 
-    func restoreSceneRevision(_ revision: SceneRevision) {
-        guard let index = scenes.firstIndex(where: { $0.id == revision.sceneID }) else { return }
-        sceneRevisions.insert(SceneRevision(scene: scenes[index], label: "Before restore"), at: 0)
-        scenes[index].name = revision.name
-        scenes[index].snapshots = revision.snapshots
-        persistApplicationState()
-        lastActionSummary = "Restored \(revision.label)"
+    /// Brings back an earlier version of a Look. The version it replaces
+    /// joins the list, so this can be undone the same way. Sends nothing.
+    @discardableResult
+    func restoreSceneRevision(_ revision: SceneRevision) -> Bool {
+        guard let current = scenes.first(where: { $0.id == revision.sceneID }) else { return false }
+        return reportingFailure {
+            try commitSceneUpdate(
+                LightingScene(id: current.id, name: revision.name, snapshots: revision.snapshots,
+                              createdAt: current.createdAt),
+                revisionLabel: "Before restore"
+            )
+            lastActionSummary = "\u{201C}\(revision.name)\u{201D} is back to its version from \(revision.savedAt.formatted(date: .abbreviated, time: .shortened))"
+            return true
+        } ?? false
     }
 
     /// Puts one captured scene snapshot onto a light.
@@ -743,29 +869,13 @@ extension LightManager {
             publishError("“\(scene.name)” has no currently available lights to preview.")
             return
         }
-        cancelIdentifications(deviceIDs: Set(targets.map(\.id)), restore: true)
-        stopEffects(touching: Set(targets.map(\.id)))
-        cancelPendingBrightness(deviceIDs: Set(targets.map(\.id)))
-        rehearsalSnapshot = targets.map(snapshot)
-        rehearsalSceneID = scene.id
+        guard beginOrUpdatePreview(on: targets, requested: deviceIDs.intersection(scene.snapshots.keys),
+                                   owner: .rehearsal, name: scene.name, id: scene.id) else { return }
         for device in targets {
             guard let value = scene.snapshots[device.id] else { continue }
             applySceneSnapshot(value, to: device)
         }
         lastActionSummary = "Rehearsing \(scene.name) on \(targets.count) light\(targets.count == 1 ? "" : "s")"
-    }
-
-    func stopSceneRehearsal(restore: Bool = true) {
-        guard rehearsalSceneID != nil else { return }
-        if restore {
-            let ids = Set(rehearsalSnapshot.map(\.deviceID))
-            cancelPendingBrightness(deviceIDs: ids)
-            commandCoordinator.cancel(deviceIDs: ids)
-            restoreDeviceStates(rehearsalSnapshot)
-        }
-        rehearsalSnapshot = []
-        rehearsalSceneID = nil
-        lastActionSummary = restore ? "Rehearsal ended — prior state restored" : "Rehearsal kept"
     }
 
     func duplicateNameMessage(_ candidate: String, excludingDeviceID: String? = nil) -> String? {

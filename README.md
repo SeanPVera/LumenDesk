@@ -211,8 +211,8 @@ xcodebuild \
 ```
 
 The CI workflow also builds a generic iOS device target, runs static analysis,
-and runs the touch tests in `LumenDeskUITests` on an iPhone simulator. Those
-launch the app over simulated lights and storage of their own:
+and runs the touch tests in `LumenDeskUITests` on iPhone and iPad simulators.
+Those launch the app over simulated lights and storage of their own:
 
 ```sh
 xcodebuild \

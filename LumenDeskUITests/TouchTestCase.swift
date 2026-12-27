@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// What the touch tests share: an isolated launch, and finding and reaching
@@ -21,6 +22,25 @@ class TouchTestCase: XCTestCase {
         app.launchEnvironment["LUMENDESK_UI_SCENARIO"] = scenario
         app.launch()
     }
+
+    /// Attached whether or not the test passes, so somebody can look. Named
+    /// for the device's width: "375pt-default-01-rooms". The whole screen,
+    /// because a picture of the app alone is cropped in landscape.
+    func keep(_ name: String) {
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = "\(Int(min(app.frame.width, app.frame.height)))pt-\(name)"
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    func turn(_ orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        let limit = Date().addingTimeInterval(patience)
+        while (app.frame.width > app.frame.height) != orientation.isLandscape, Date() < limit { settle(0.3) }
+        settle(1.5)
+    }
+
+    func settle(_ time: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(time)) }
 
     // MARK: Finding
 

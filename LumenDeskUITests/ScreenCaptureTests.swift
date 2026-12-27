@@ -11,11 +11,8 @@ final class ScreenCaptureTests: TouchTestCase {
     func testScreensAtTheDefaultTextSize() {
         captureEverything("default")
         openBedroom()
-        XCUIDevice.shared.orientation = .landscapeLeft
+        turn(.landscapeLeft)
         defer { XCUIDevice.shared.orientation = .portrait }
-        let turned = Date().addingTimeInterval(patience)
-        while app.frame.width < app.frame.height, Date() < turned { settle(0.3) }
-        settle(1.5)
         XCTAssertTrue(see("room-brightness").isHittable)
         keep("default-14-landscape")
     }
@@ -88,15 +85,5 @@ final class ScreenCaptureTests: TouchTestCase {
         launch("bedroom")
         tap("room-row-Bedroom")
         see("room-dock")
-    }
-
-    private func settle(_ time: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(time)) }
-
-    /// Attached whether or not the test passes, so somebody can look.
-    private func keep(_ name: String) {
-        let picture = XCTAttachment(screenshot: app.screenshot())
-        picture.name = name
-        picture.lifetime = .keepAlways
-        add(picture)
     }
 }

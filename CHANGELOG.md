@@ -15,7 +15,9 @@ the install steps, so write each entry for someone deciding whether to update.
   Composer, Nanoleaf pairing, Live, Settings and the painters. Controls have
   44-point touch areas, and scrolling across a slider or a light no longer
   changes it.
-- **Setup asks before it searches** and changes nothing until you finish.
+- **Setup asks before it searches** and changes nothing until you finish. Lights
+  keep their places in the list while more are found, so a tap can't land on the
+  wrong one.
 
 ### Fixed everywhere
 

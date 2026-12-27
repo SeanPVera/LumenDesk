@@ -90,6 +90,7 @@
 		65B9DE41FB9F3D2D6FB20150 /* shared_dictionary.c in Sources */ = {isa = PBXBuildFile; fileRef = 6A7833AFEC91A42652FF0AA9 /* shared_dictionary.c */; };
 		66B53F7C670CF349BE17C987 /* RoomSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F2FC7EEC7051757212A75DC /* RoomSessionTests.swift */; };
 		6780D51171B6C4F1FB36212D /* PersistenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B7BD43AB86CA444368FD6E /* PersistenceStore.swift */; };
+		67E0D13297075A5C027E1683 /* TabletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D39F247AAD1691C3DC08A4 /* TabletTests.swift */; };
 		691E67DE590CA7BD43A07B61 /* state.c in Sources */ = {isa = PBXBuildFile; fileRef = F5AAD60AFEFC51B7590E1586 /* state.c */; };
 		699D2ED41C358F498B7DB3AF /* LossyCodable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98706D2402E301E7189596D7 /* LossyCodable.swift */; };
 		6A1425C5B2493FA66E09BBD6 /* IlsAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8347B12FBA46FCA2317326B /* IlsAnalysis.swift */; };
@@ -503,6 +504,7 @@
 		8D202ACD6C0993B399080F5F /* cluster_inc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = cluster_inc.h; sourceTree = "<group>"; };
 		90E89BCCD7EB800AB533320F /* GoveeProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoveeProtocol.swift; sourceTree = "<group>"; };
 		91988DF35E0D13152D12BDD9 /* LiveGuidance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGuidance.swift; sourceTree = "<group>"; };
+		92D39F247AAD1691C3DC08A4 /* TabletTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabletTests.swift; sourceTree = "<group>"; };
 		932B743A59DD154209802EA8 /* compress_fragment.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = compress_fragment.c; sourceTree = "<group>"; };
 		93E26437D2BD609F0697DB8E /* command.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = command.h; sourceTree = "<group>"; };
 		93E58FF9FA6A4C876DBC93C1 /* RoomCanvasSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomCanvasSession.swift; sourceTree = "<group>"; };
@@ -652,6 +654,7 @@
 			children = (
 				1A3D6D2F697A5CB120102F28 /* RoomSmokeTests.swift */,
 				12E278C89A9D14CC6AD38556 /* ScreenCaptureTests.swift */,
+				92D39F247AAD1691C3DC08A4 /* TabletTests.swift */,
 				AF8A52EF7FDF36AD50EB46E6 /* TouchTestCase.swift */,
 			);
 			path = LumenDeskUITests;
@@ -1343,6 +1346,7 @@
 			files = (
 				79D53BD0FFA983C318E4B55B /* RoomSmokeTests.swift in Sources */,
 				E0B4EFB56CC45983A7795160 /* ScreenCaptureTests.swift in Sources */,
+				67E0D13297075A5C027E1683 /* TabletTests.swift in Sources */,
 				DE89FC41D331B4DC0D110361 /* TouchTestCase.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

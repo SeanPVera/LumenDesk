@@ -154,14 +154,34 @@ jobs:
           # notes, and only the script knows it.
           echo "mode=$(cat dist/*.mode)" >> "$GITHUB_OUTPUT"
 
+      - name: Package iOS IPA
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          ARGS=(--output dist --derived-data "$RUNNER_TEMP/DerivedData/iOS-Release")
+          if [[ -n "$INPUT_VERSION" ]]; then
+            ARGS+=(--version "$INPUT_VERSION")
+          fi
+          ./scripts/package_ios.sh "${ARGS[@]}"
+
       - name: Upload disk image
         uses: actions/upload-artifact@v4
         with:
           name: LumenDesk-macOS
           path: |
             dist/*.dmg
-            dist/*.sha256
+            dist/*.dmg.sha256
           if-no-files-found: error
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumenDesk.ipa
+          path: |
+            dist/LumenDesk.ipa
+            dist/LumenDesk.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
 
       # Always written, so a manual run shows in its summary exactly what a
       # tag would publish.
@@ -171,6 +191,7 @@ jobs:
         run: |
           DMG="$(ls dist/*.dmg)"
           SHA="$(cat "$DMG".sha256)"
+          IPA_SHA="$(cat dist/LumenDesk.ipa.sha256)"
 
           {
             if [[ -s "$RUNNER_TEMP/changelog.md" ]]; then
@@ -209,6 +230,19 @@ jobs:
             echo "\`\`\`"
             echo "sha256  $SHA"
             echo "\`\`\`"
+            echo
+            echo "## iPhone and iPad"
+            echo
+            echo "Download **LumenDesk.ipa** and sideload it with AltStore or SideStore."
+            echo "The IPA is unsigned; the installer re-signs it with your Apple ID."
+            echo
+            echo "Requires iOS or iPadOS 16 or later. On first launch, allow the Local Network"
+            echo "prompt so discovery can reach your lights. Free Apple ID installs expire"
+            echo "after 7 days unless AltStore or SideStore refreshes them."
+            echo
+            echo "\`\`\`"
+            echo "sha256  $IPA_SHA"
+            echo "\`\`\`"
           } > "$RUNNER_TEMP/notes.md"
 
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
@@ -220,18 +254,19 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           DMG="$(ls dist/*.dmg)"
+          IPA="dist/LumenDesk.ipa"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" \
               --title "LumenDesk ${TAG#v}" \
               --notes-file "$RUNNER_TEMP/notes.md"
-            gh release upload "$TAG" "$DMG" "$DMG.sha256" --clobber
+            gh release upload "$TAG" "$DMG" "$DMG.sha256" "$IPA" "$IPA.sha256" --clobber
           else
             gh release create "$TAG" \
               --title "LumenDesk ${TAG#v}" \
               --notes-file "$RUNNER_TEMP/notes.md" \
               --verify-tag \
-              "$DMG" "$DMG.sha256"
+              "$DMG" "$DMG.sha256" "$IPA" "$IPA.sha256"
           fi
 
       - name: Clean up keychain

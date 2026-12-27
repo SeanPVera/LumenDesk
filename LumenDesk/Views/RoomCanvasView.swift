@@ -491,13 +491,19 @@ private struct RoomCanvasSidebar: View {
     /// The whole screen on iPhone, where rows lead somewhere and nobody has a
     /// Command key.
     let isCompact: Bool
+
+    #if os(iOS)
+    private static let showsName = false
+    #else
+    private static let showsName = true
+    #endif
     @State private var renamingRoomID: UUID? = nil
     @State private var renamedRoomName: String = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            // The navigation bar already says LumenDesk on a compact window.
-            if !isCompact {
+            // On iOS the navigation bar above this already says LumenDesk.
+            if Self.showsName {
                 HStack(spacing: 10) {
                     LumenHexMark(size: 26)
                     VStack(alignment: .leading, spacing: 0) {

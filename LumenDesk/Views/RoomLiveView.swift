@@ -335,7 +335,7 @@ struct RoomLiveView: View {
                 Image(systemName: item.symbol)
                     .font(.polarUI(14, weight: .semibold))
                     .foregroundStyle(chosen ? Polar.select : Polar.meter)
-                    .frame(width: 20)
+                    .frame(minWidth: 20)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.rawValue).font(.polarUI(14, weight: .semibold))
                     Text(item.summary)
@@ -586,6 +586,7 @@ struct RoomLiveView: View {
                         .font(LumenType.body(size: 11))
                         .foregroundStyle(Lumen.meter)
                 }
+                .multilineTextAlignment(.leading)
                 Spacer()
                 Text(preset.displayName)
                     .font(LumenType.readout(size: 11, weight: .semibold))

@@ -613,8 +613,7 @@ struct SegmentStrip: View {
             Text(showsLabel(index) ? "\(index + 1)" : " ")
                 .font(.polarMono(12, weight: selected ? .bold : .medium))
                 .foregroundStyle(selected ? Polar.select : Polar.meter)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .polarDrawingText()
         }
         .frame(minWidth: 10, maxWidth: .infinity)
         .help("\(unitName.capitalized) \(index + 1)\(item.isOn ? "" : " · off")")
@@ -775,6 +774,13 @@ extension View {
     /// page itself keeps growing.
     func polarPinnedBar() -> some View {
         dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// For numbers written on a picture of a fixture. A strip is as wide as the
+    /// screen whatever the text size, so bigger numbers only push each other
+    /// out; the same numbers are on the painter's tiles at full size.
+    func polarDrawingText() -> some View {
+        lineLimit(1).minimumScaleFactor(0.7).dynamicTypeSize(...DynamicTypeSize.large)
     }
 }
 

@@ -105,7 +105,9 @@ class TouchTestCase: XCTestCase {
     private func look(for name: String) -> Sighting {
         var sighting = Sighting()
         guard let screen = try? app.snapshot() else { return sighting }
-        sighting.bottom = screen.frame.maxY
+        // The last strip of a screen without a Home button belongs to the
+        // system: a drag that starts there never reaches the page.
+        sighting.bottom = screen.frame.maxY - 40
         sighting.width = screen.frame.width
         sighting.isOnBar = Self.bottomBars.values.contains { $0.contains(name) } || Self.topBars.values.contains { $0.contains(name) }
         var byLabel: (frame: CGRect, isOnBar: Bool)?

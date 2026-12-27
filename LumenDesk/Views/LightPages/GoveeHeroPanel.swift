@@ -108,6 +108,7 @@ struct GoveeHeroPanel: View {
                         .frame(maxWidth: .infinity)
                 }
             }
+            .polarDrawingText()
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("COB strip, \(cells.count) blended zones")
@@ -138,6 +139,7 @@ struct GoveeHeroPanel: View {
                     .accessibilityValue(cells[index].isOn ? "On" : "Off")
                 }
             }
+            .polarDrawingText()
         }
         .frame(minHeight: 120)
     }

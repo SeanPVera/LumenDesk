@@ -52,8 +52,11 @@ final class ScreenCaptureTests: TouchTestCase {
         openBedroom()
         tap("light-row-Strip")
         tap("room-dock-open")
+        XCTAssertTrue(app.navigationBars["Strip"].waitForExistence(timeout: patience))
+        settle(1)
+        keep("\(size)-07-strip")
         tap("All")
-        keep("\(size)-07-painter")
+        keep("\(size)-08-painter")
         tap("Paint Red")
         keep("\(size)-08-painter-colours")
 

@@ -95,6 +95,7 @@ class TouchTestCase: XCTestCase {
         var top: CGFloat = 0
         var bottom: CGFloat = 0
         var width: CGFloat = 0
+        var height: CGFloat = 0
 
         var isReachable: Bool {
             guard let frame, frame.height > 0 else { return false }
@@ -105,9 +106,8 @@ class TouchTestCase: XCTestCase {
     private func look(for name: String) -> Sighting {
         var sighting = Sighting()
         guard let screen = try? app.snapshot() else { return sighting }
-        // The last strip of a screen without a Home button belongs to the
-        // system: a drag that starts there never reaches the page.
-        sighting.bottom = screen.frame.maxY - 40
+        sighting.bottom = screen.frame.maxY
+        sighting.height = screen.frame.height
         sighting.width = screen.frame.width
         sighting.isOnBar = Self.bottomBars.values.contains { $0.contains(name) } || Self.topBars.values.contains { $0.contains(name) }
         var byLabel: (frame: CGRect, isOnBar: Bool)?
@@ -168,7 +168,9 @@ class TouchTestCase: XCTestCase {
         let reach = max(60, page - 40)
         let wanted = sighting.frame.map { $0.midY - (sighting.top + sighting.bottom) / 2 } ?? reach * 0.7
         let distance = max(-reach, min(reach, abs(wanted) < 40 ? (wanted < 0 ? -40 : 40) : wanted))
-        let start = distance > 0 ? sighting.bottom - 20 : sighting.top + 20
+        // The last strip of a screen without a Home button belongs to the
+        // system: it can be tapped, but a drag from there never reaches the page.
+        let start = distance > 0 ? min(sighting.bottom - 20, sighting.height - 50) : sighting.top + 20
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let x = sighting.width - 9
         origin.withOffset(CGVector(dx: x, dy: start))

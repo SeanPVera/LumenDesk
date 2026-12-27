@@ -82,6 +82,15 @@ if [[ -z "$BUILD_NUMBER" ]]; then
     BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 fi
 
+# Workflows pass --output dist. Resolve it before any later cd, or the IPA
+# lands under the staging directory instead of the repository dist folder.
+mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+if [[ -n "$DERIVED_DATA" ]]; then
+    mkdir -p "$DERIVED_DATA"
+    DERIVED_DATA="$(cd "$DERIVED_DATA" && pwd)"
+fi
+
 log "LumenDesk $VERSION ($BUILD_NUMBER) — unsigned iOS IPA"
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lumendesk-ios.XXXXXX")"

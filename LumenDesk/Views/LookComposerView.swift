@@ -243,6 +243,7 @@ struct LookComposerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Polar.desk)
             .overlay(alignment: .top) { Rectangle().fill(Polar.rule).frame(height: 1) }
+            .polarPinnedBar()
     }
 
     // MARK: Header
@@ -288,6 +289,7 @@ struct LookComposerView: View {
         .padding(.vertical, 10)
         .background(Polar.desk)
         .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
 
     private var closeButton: some View {
@@ -351,7 +353,7 @@ struct LookComposerView: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Polar.attention)
                 }
                 .accessibilityElement(children: .combine)
-                HStack(spacing: 8) {
+                PolarToolRow(spacing: 8) {
                     Button("Try again") { save(failure.saving) }
                         .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
                     Button("Export a copy") { exportCopy(draft) }

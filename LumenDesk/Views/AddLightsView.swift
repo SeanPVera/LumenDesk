@@ -177,6 +177,7 @@ struct AddOrRepairRoomView: View {
         .padding(.vertical, 10)
         .background(Polar.desk)
         .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
 
     private var footer: some View {
@@ -201,6 +202,7 @@ struct AddOrRepairRoomView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Polar.desk)
         .overlay(alignment: .top) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
 
     private var footerText: some View {
@@ -362,7 +364,7 @@ struct AddOrRepairRoomView: View {
     }
 
     private func discoveryActions(_ device: LightDevice, selected: Bool) -> some View {
-        HStack(spacing: 8) {
+        PolarToolRow(spacing: 8) {
             Button("Identify") { manager.identify(device) }
                 .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                 .help("Flash this light, then put it back")

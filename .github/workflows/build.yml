@@ -163,10 +163,37 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             test
 
-      # Kept from a passing run too: it holds a picture of every main screen
-      # (ScreenCaptureTests), and a recording of any test that failed.
-      - name: Keep the result bundle
+      # A picture of every main screen (ScreenCaptureTests), from passing runs
+      # too, because layout is judged by looking.
+      - name: Collect the pictures
         if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          xcrun xcresulttool export attachments \
+            --path "$RUNNER_TEMP/iOS-UI.xcresult" --output-path "$RUNNER_TEMP/attachments"
+          python3 - "$RUNNER_TEMP/attachments" "$RUNNER_TEMP/ios-screens" <<'PY'
+          import json, pathlib, shutil, sys
+          source, target = map(pathlib.Path, sys.argv[1:])
+          target.mkdir(parents=True, exist_ok=True)
+          for test in json.loads((source / "manifest.json").read_text()):
+              for item in test.get("attachments", []):
+                  name = item.get("suggestedHumanReadableName", "")
+                  if name.startswith(("default-", "large-")):
+                      shutil.copy(source / item["exportedFileName"], target / (name.split("_")[0] + ".png"))
+          print("\n".join(sorted(p.name for p in target.iterdir())))
+          PY
+
+      - name: Upload the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screens
+          path: ${{ runner.temp }}/ios-screens
+          if-no-files-found: warn
+
+      # Holds a recording of each failed test, and is large for that reason.
+      - name: Keep the result bundle of a failed run
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: ios-ui-smoke-results

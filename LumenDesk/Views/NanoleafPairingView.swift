@@ -160,6 +160,7 @@ struct NanoleafPairingView: View {
         .padding(.vertical, 10)
         .background(Polar.desk)
         .overlay(alignment: .top) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
 
     private var demoNote: some View {

@@ -31,7 +31,7 @@ struct ExternalChangeNotice: View {
                         .font(.polarUI(12))
                         .foregroundStyle(Polar.meter)
                 }
-                HStack(spacing: 8) {
+                PolarToolRow(spacing: 8) {
                     Button(changes.count == 1 ? "Put it back" : "Put \(changes.count) back") {
                         manager.overrideExternalChange(deviceIDs: deviceIDs)
                     }
@@ -974,10 +974,7 @@ private struct RoomCanvasWorkspace: View {
     private var compactActions: some View {
         VStack(alignment: .leading, spacing: 10) {
             roomStatus
-            ViewThatFits(in: .horizontal) {
-                headerActions
-                VStack(alignment: .leading, spacing: 8) { headerActions }
-            }
+            PolarFlow { roomTools }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1040,35 +1037,38 @@ private struct RoomCanvasWorkspace: View {
     }
 
     private var headerActions: some View {
-        HStack(spacing: 8) {
-            Button {
-                session.present(.looks)
-            } label: {
-                Label("Looks", systemImage: "swatchpalette")
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .desktopHelp("Looks (⌘L)")
-            Button {
-                session.present(.live)
-            } label: {
-                Label("Live", systemImage: "waveform")
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .desktopHelp("Live (⇧⌘L)")
-            Button {
-                manager.findLights()
-            } label: {
-                if manager.isScanning {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label("Find", systemImage: "arrow.clockwise")
-                }
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .disabled(manager.isScanning)
-            .desktopHelp(manager.isScanning ? manager.scanPhase : "Find lights on the local network (⌘R)")
-            .accessibilityLabel(manager.isScanning ? "Looking for lights" : "Find lights")
+        HStack(spacing: 8) { roomTools }
+    }
+
+    @ViewBuilder
+    private var roomTools: some View {
+        Button {
+            session.present(.looks)
+        } label: {
+            Label("Looks", systemImage: "swatchpalette")
         }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .desktopHelp("Looks (⌘L)")
+        Button {
+            session.present(.live)
+        } label: {
+            Label("Live", systemImage: "waveform")
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .desktopHelp("Live (⇧⌘L)")
+        Button {
+            manager.findLights()
+        } label: {
+            if manager.isScanning {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("Find", systemImage: "arrow.clockwise")
+            }
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .disabled(manager.isScanning)
+        .desktopHelp(manager.isScanning ? manager.scanPhase : "Find lights on the local network (⌘R)")
+        .accessibilityLabel(manager.isScanning ? "Looking for lights" : "Find lights")
     }
 
     // MARK: Room content
@@ -1162,7 +1162,7 @@ private struct RoomCanvasWorkspace: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 selectionLabel
-                HStack(spacing: 8) { selectionActions }
+                PolarFlow { selectionActions }
             }
         }
         .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))

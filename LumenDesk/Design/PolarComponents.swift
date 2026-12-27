@@ -712,24 +712,34 @@ struct PolarFlow: Layout {
     var lineSpacing: CGFloat = 4
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let lines = self.lines(in: proposal.width ?? .infinity, sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+        let width = proposal.width ?? .infinity
+        let lines = self.lines(in: width, sizes: sizes(of: subviews, in: width))
         return CGSize(width: lines.map(\.width).max() ?? 0,
                       height: lines.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(0, lines.count - 1)))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let sizes = self.sizes(of: subviews, in: bounds.width)
         var y = bounds.minY
         for line in self.lines(in: bounds.width, sizes: sizes) {
             var x = bounds.minX
             for index in line.items {
-                // One wider than the whole line is squeezed, not cut off.
-                let size = CGSize(width: min(sizes[index].width, bounds.width), height: sizes[index].height)
+                let size = sizes[index]
                 subviews[index].place(at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
                                       proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
             y += line.height + lineSpacing
+        }
+    }
+
+    /// Each at its own size. One wider than the whole line takes the line and
+    /// the height its text then needs, rather than being cut off.
+    private func sizes(of subviews: Subviews, in width: CGFloat) -> [CGSize] {
+        subviews.map { subview in
+            let ideal = subview.sizeThatFits(.unspecified)
+            guard ideal.width > width else { return ideal }
+            return CGSize(width: width, height: subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
         }
     }
 
@@ -755,6 +765,16 @@ struct PolarFlow: Layout {
         }
         if !current.items.isEmpty { lines.append(current) }
         return lines
+    }
+}
+
+extension View {
+    /// For a bar that stays on screen while the page moves under it. Its text
+    /// stops growing at the largest ordinary size: at the accessibility sizes
+    /// a full-size bar takes most of a phone and leaves no page to reach. The
+    /// page itself keeps growing.
+    func polarPinnedBar() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 

@@ -51,6 +51,7 @@ struct RoomControlDock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Polar.desk)
         .overlay(alignment: .top) { Rectangle().fill(Polar.rule).frame(height: 1) }
+        .polarPinnedBar()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Controls for \(title)")
         .accessibilityIdentifier("room-dock")
@@ -96,7 +97,7 @@ struct RoomPowerButtons: View {
     private var countNote: String { targets.count > 1 ? " \(targets.count)" : "" }
 
     var body: some View {
-        HStack(spacing: 8) {
+        PolarToolRow(spacing: 8) {
             Button("On\(countNote)") { manager.setPower(deviceIDs: ids, on: true) }
                 .buttonStyle(PolarButtonStyle(kind: onCount == targets.count ? .prominent : .quiet))
                 .accessibilityLabel("Turn on \(targetName)")
@@ -167,7 +168,7 @@ struct RoomLiveBar: View {
                     .font(.polarUI(13, weight: .semibold))
                     .foregroundStyle(Polar.chalk)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
+                PolarToolRow(spacing: 8) {
                     Button("Resume on \(manager.suspendedLiveShows.first?.sourceName ?? "the same source")") {
                         manager.resumeSuspendedLiveShows()
                     }
@@ -226,7 +227,7 @@ private struct RoomLiveBarContent: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 8) {
+        PolarToolRow(spacing: 8) {
             Button("Controls", action: openControls)
                 .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                 .accessibilityLabel("Live controls")
@@ -258,7 +259,7 @@ struct LookPreviewBar: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
-                HStack(spacing: 8) {
+                PolarToolRow(spacing: 8) {
                     Button("Keep") { manager.endPreview(ownedBy: owner, restore: false) }
                         .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
                         .accessibilityLabel("Keep \(preview.name)")
@@ -394,7 +395,7 @@ struct OfflineBanner: View {
             } icon: {
                 Image(systemName: "wifi.exclamationmark").foregroundStyle(Polar.pending)
             }
-            HStack(spacing: 8) {
+            PolarToolRow(spacing: 8) {
                 Button("Check connection") { manager.findLights() }
                     .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
                     .disabled(manager.isScanning)
@@ -499,5 +500,6 @@ struct PolarSheetHeader: View {
         .padding(PolarSpacing.md)
         .background(Polar.desk)
         .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
 }

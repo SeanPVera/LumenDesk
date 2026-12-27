@@ -61,7 +61,7 @@ struct GlideChainPanel: View {
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            PolarToolRow(spacing: 8) {
                 Button("6 + 1 kit") { setChain(.kitSixPlusOne) }
                 Button("8 + 4 kit") { setChain(.kitEightPlusFour) }
                 Button("Start with one bar") { setChain(GlideChain(pieces: [.bar])) }

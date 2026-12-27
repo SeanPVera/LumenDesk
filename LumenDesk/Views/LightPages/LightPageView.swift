@@ -64,6 +64,7 @@ struct LightPageView: View {
         ViewThatFits(in: .horizontal) {
             navigationRow(named: true)
             navigationRow(named: false)
+            navigationRow(named: false).labelStyle(.iconOnly)
         }
     }
 
@@ -233,15 +234,13 @@ struct LightPageHeader: View {
     }
 
     private var powerButtons: some View {
-        HStack(spacing: PolarSpacing.xs) {
-            Button("On") { manager.setPower(device, on: true) }
+        PolarToolRow(spacing: PolarSpacing.xs) {
+            Button { manager.setPower(device, on: true) } label: { Text("On").frame(minWidth: 40) }
                 .buttonStyle(PolarButtonStyle(kind: device.isOn ? .prominent : .quiet))
-                .frame(minWidth: 72)
                 .accessibilityLabel("Turn on \(device.label)")
                 .accessibilityAddTraits(device.isOn ? .isSelected : [])
-            Button("Off") { manager.setPower(device, on: false) }
+            Button { manager.setPower(device, on: false) } label: { Text("Off").frame(minWidth: 40) }
                 .buttonStyle(PolarButtonStyle(kind: device.isOn ? .quiet : .selected))
-                .frame(minWidth: 72)
                 .accessibilityLabel("Turn off \(device.label)")
                 .accessibilityAddTraits(device.isOn ? [] : .isSelected)
         }

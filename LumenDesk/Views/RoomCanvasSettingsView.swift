@@ -314,7 +314,7 @@ struct RoomCanvasSettingsView: View {
     private var backupPage: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.sm) {
             card {
-                HStack(spacing: 10) {
+                PolarToolRow(spacing: 10) {
                     Button("Back Up\u{2026}") { prepareBackup() }
                         .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
                     Button("Restore\u{2026}") { importingBackup = true }
@@ -382,7 +382,7 @@ struct RoomCanvasSettingsView: View {
                 if manager.isDemoMode {
                     Label("No physical lights are being controlled", systemImage: "checkmark.shield")
                         .foregroundStyle(Polar.mint)
-                    HStack(spacing: 10) {
+                    PolarToolRow(spacing: 10) {
                         Button("Reset Sample Room") { manager.resetDemoMode() }
                             .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                         Button("Return to live rooms") { manager.exitDemoMode() }

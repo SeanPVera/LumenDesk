@@ -26,7 +26,7 @@ struct LightDraftBar: View {
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: PolarSpacing.sm) {
+            PolarToolRow(spacing: PolarSpacing.sm) {
                 Button("Discard draft") { confirmingDiscard = true }
                     .buttonStyle(PolarButtonStyle(kind: .quiet))
                     .disabled(!hasDraft)

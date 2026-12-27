@@ -37,7 +37,7 @@ CI (`build.yml`, one macOS job) runs, in order:
 - `scripts/check_music_controls_baseline.sh`, which **expects failure**: it copies `testMasterZeroAndLiveCeilingIncludeFlashes` and `testEveryRolePreservesSingleColorThemeAndZeroHoldsPalette` out of the current `MusicModeTests.swift` — by name, and by their position just before `testPaletteDoesNotJumpWhenTempoIsReacquired` — into a checkout of audited revision 3ceeec2, and passes only if both fail there. Its log therefore shows `TEST FAILED` with hundreds of failures on a green run. Renaming, reordering or deleting those three tests breaks this step.
 - `scripts/print_visual_review.py`, which checks the rendered captures.
 - `xcodebuild analyze` for macOS, then a generic iOS device build.
-- A parallel `iOS UI smoke tests` job runs the `LumenDeskUITests` scheme on the narrowest iPhone simulator the runner has. The tests set `LUMENDESK_UI_FIXTURE` (a storage ID, kept across a relaunch) and `LUMENDESK_UI_SCENARIO` (`fresh` or `bedroom`); `UITestFixture` (`#if DEBUG`) then builds a `LightManager` over simulated lights that answer, its own store and defaults, and no Bonjour or Keychain. Tap through `TouchTestCase.tap`, which knows which bars are pinned: XCTest calls a row hittable while a bar covers it. `ScreenCaptureTests` keeps a picture of each main screen at two text sizes, and the job uploads the result bundle whether it passed or not.
+- A parallel `iOS UI smoke tests` job runs the `LumenDeskUITests` scheme on the narrowest iPhone simulator the runner has. The tests set `LUMENDESK_UI_FIXTURE` (a storage ID, kept across a relaunch) and `LUMENDESK_UI_SCENARIO` (`fresh` or `bedroom`); `UITestFixture` (`#if DEBUG`) then builds a `LightManager` over simulated lights that answer, its own store and defaults, and no Bonjour or Keychain. Tap through `TouchTestCase.tap`, which knows which bars are pinned: XCTest calls a row hittable while a bar covers it. `ScreenCaptureTests` keeps a picture of each main screen at two text sizes, which the job uploads as `ios-screens` whether it passed or not.
 - A parallel `Package iOS IPA` job runs `scripts/package_ios.sh` (Release, `generic/platform=iOS`, unsigned) and uploads `LumenDesk.ipa` as a workflow artifact.
 
 On Linux, where there is no Xcode, these checks still run locally:
@@ -239,7 +239,9 @@ space; white text goes on `Polar.accentFill`, never `Polar.accent` (3.2:1); the
 `.system(size:)` text or fixed row heights; faders and dials use the system slider on
 iOS (`PolarTouchSlider`), because a drag with no minimum distance fights the page's
 scroll; tool rows use `PolarToolRow`, which wraps; tooltips naming keys or clicks use
-`desktopHelp`, since iOS reads `help` aloud. Keep one vertical scroll per page.
+`desktopHelp`, since iOS reads `help` aloud. A bar that stays on screen takes `polarPinnedBar()`, which stops its text
+growing at the accessibility sizes so it can't cover the page. Keep one vertical
+scroll per page.
 
 
 ## Conventions and invariants

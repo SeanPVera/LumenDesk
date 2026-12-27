@@ -79,8 +79,8 @@ final class RoomSmokeTests: TouchTestCase {
         tap("light-row-Strip")
         tap("room-dock-open")
         XCTAssertTrue(app.navigationBars["Strip"].waitForExistence(timeout: patience))
-        tap(app.buttons["All"].firstMatch, "All")
-        tap(app.buttons["Paint Red"].firstMatch, "Paint Red")
+        tap("All")
+        tap("Paint Red")
         goBack(from: "Strip")
 
         see("room-dock")
@@ -96,12 +96,10 @@ final class RoomSmokeTests: TouchTestCase {
         tap("composer-include-Lamp")
         XCTAssertEqual(value("composer-include-Lamp"), "Not included")
         tap("composer-close")
-        let keep = app.buttons["Keep editing"].firstMatch
-        XCTAssertTrue(app.buttons["Discard changes"].firstMatch.waitForExistence(timeout: patience))
-        if keep.exists { keep.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
+        answer("Keep editing")
         see("composer-save")
         tap("composer-close")
-        app.buttons["Discard changes"].firstMatch.tap()
+        answer("Discard changes")
         see("room-dock")
     }
 

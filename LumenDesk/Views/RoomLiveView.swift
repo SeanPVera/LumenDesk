@@ -167,6 +167,7 @@ struct RoomLiveView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Polar.desk)
         .overlay(alignment: .top) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
 
     private var keepButton: some View {
@@ -301,7 +302,7 @@ struct RoomLiveView: View {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Polar.attention)
             }
             .accessibilityElement(children: .combine)
-            HStack(spacing: 8) {
+            PolarToolRow(spacing: 8) {
                 if failure.opensSettings {
                     Button("Open Settings") {
                         PlatformOpener.openSettings(macPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")

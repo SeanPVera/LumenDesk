@@ -1,64 +1,90 @@
 import XCTest
 
-/// Walks the main screens and keeps a picture of each one, at the default text
-/// size and at a very large one. The checks here are only the ones a picture
-/// can't be trusted for: that what a screen is for can be reached, and that a
-/// long name doesn't push a row off the side.
+/// Keeps a picture of each main screen, at the default text size and at a very
+/// large one. The checks here are only the ones a picture can't be trusted for:
+/// that what a screen is for can be reached, and that a long name doesn't push
+/// a row off the side. Each screen starts from its own launch and a failure
+/// doesn't stop the rest, so one run shows everything.
 final class ScreenCaptureTests: TouchTestCase {
+    private let long = "Reading lamp behind the big green armchair by the window"
+
     func testScreensAtTheDefaultTextSize() {
-        walk("default")
+        captureEverything("default")
+        openBedroom()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        see("room-dock")
+        keep("default-14-landscape")
     }
 
     func testScreensAtAVeryLargeTextSize() {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
-        walk("large")
+        captureEverything("large")
     }
 
-    private func walk(_ size: String) {
+    private func captureEverything(_ size: String) {
+        continueAfterFailure = true
+
         launch("bedroom")
         see("room-row-Bedroom")
-        keep("\(size)-1-rooms")
-        tap("room-row-Bedroom")
-        see("room-dock")
-        keep("\(size)-2-room")
+        keep("\(size)-01-rooms")
 
-        let long = "Reading lamp behind the big green armchair by the window"
+        openBedroom()
+        keep("\(size)-02-room")
         tap("light-row-\(long)")
         let row = see("light-row-\(long)").frame
         XCTAssertGreaterThanOrEqual(row.minX, 0)
         XCTAssertLessThanOrEqual(row.maxX, app.frame.width - 40, "The long name pushed Open light page off the side")
         XCTAssertTrue(see("room-brightness").isHittable)
-        keep("\(size)-3-one-light")
+        keep("\(size)-03-one-light")
         tap("room-dock-open")
         XCTAssertTrue(app.navigationBars[long].waitForExistence(timeout: patience))
-        keep("\(size)-4-light-page")
-        goBack(from: long)
+        keep("\(size)-04-light-page")
 
+        openBedroom()
         tap("compose")
         XCTAssertTrue(see("composer-save").isHittable)
         XCTAssertTrue(see("composer-close").isHittable)
-        keep("\(size)-5-composer")
+        keep("\(size)-05-composer")
         tap("composer-include-\(long)")
-        keep("\(size)-6-composer-lights")
-        tap("composer-close")
-        tap(app.buttons["Discard changes"].firstMatch, "Discard changes")
+        keep("\(size)-06-composer-lights")
 
-        see("room-dock")
-        app.swipeDown()
-        app.swipeDown()
-        tap(app.buttons["Live"].firstMatch, "Live")
+        openBedroom()
+        tap("light-row-Strip")
+        tap("room-dock-open")
+        tap("All")
+        keep("\(size)-07-painter")
+        tap("Paint Red")
+        keep("\(size)-08-painter-colours")
+
+        openBedroom()
+        tap("Live")
         XCTAssertTrue(see("live-start").isHittable)
-        keep("\(size)-7-live")
-        app.terminate()
+        keep("\(size)-09-live")
 
-        app.launch()
-        tap(app.buttons["Settings"].firstMatch, "Settings")
+        launch("bedroom")
+        tap("Settings")
         see("settings-Network")
-        keep("\(size)-8-settings")
+        keep("\(size)-10-settings")
         tap("settings-Network")
-        tap(app.buttons["Pair a Nanoleaf controller"].firstMatch, "Pair")
+        tap("Pair a Nanoleaf controller")
         XCTAssertTrue(see("pairing-action").isHittable)
-        keep("\(size)-9-pairing")
+        keep("\(size)-11-pairing")
+
+        app.launchEnvironment["LUMENDESK_UI_FIXTURE"] = UUID().uuidString
+        launch("fresh")
+        XCTAssertTrue(see("find-lights").exists)
+        keep("\(size)-12-first-launch")
+        tap("find-lights")
+        tap("add-Bedside")
+        XCTAssertTrue(see("setup-continue").isHittable)
+        keep("\(size)-13-find-lights")
+    }
+
+    private func openBedroom() {
+        launch("bedroom")
+        tap("room-row-Bedroom")
+        see("room-dock")
     }
 
     /// Attached whether or not the test passes, so somebody can look.

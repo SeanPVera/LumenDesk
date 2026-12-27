@@ -29,6 +29,8 @@ struct UITestFixture {
 
     static let bulbs = ["Bedside", "Lamp", "Shelf", "Desk"]
     static let strip = "Strip"
+    /// What Desk is called in the bedroom, to find out what a name does to a row.
+    static let longName = "Reading lamp behind the big green armchair by the window"
 
     @MainActor
     func makeManager() -> LightManager {
@@ -38,7 +40,7 @@ struct UITestFixture {
             var state = PersistedApplicationState()
             let ids = Self.bulbs.map { "lifx:\(Self.address($0))" } + ["govee:\(Self.address(Self.strip))"]
             state.rooms = [Room(name: "Bedroom", lightIDs: ids)]
-            state.customNames = [ids[ids.count - 1]: Self.strip]
+            state.customNames = [ids[ids.count - 1]: Self.strip, "lifx:\(Self.address("Desk"))": Self.longName]
             try? store.save(state)
             defaults.set(true, forKey: "LumenDesk.hasOnboarded.v1")
         }

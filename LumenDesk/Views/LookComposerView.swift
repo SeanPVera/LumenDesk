@@ -231,7 +231,8 @@ struct LookComposerView: View {
                 .padding(PolarSpacing.md)
             }
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom, spacing: 0) { previewBar(draft) }
+            // On a small phone the keyboard leaves room for one of them.
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !editingName { previewBar(draft) } }
         }
     }
 

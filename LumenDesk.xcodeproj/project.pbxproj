@@ -210,8 +210,10 @@
 		DCD76F5F0E3C0D5BCA2F729E /* ExternalChangeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B45F4D6AAA74FB5546099B04 /* ExternalChangeTests.swift */; };
 		DD031C13670AAFA6E2A4CDC2 /* BeatTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32259B4E1AF22A121CB66F93 /* BeatTracker.swift */; };
 		DD935AAAA9FBF96F7F6BEDFA /* LightManager+LiveShows.swift in Sources */ = {isa = PBXBuildFile; fileRef = E171F7BF278F641DA6C76D15 /* LightManager+LiveShows.swift */; };
+		DE89FC41D331B4DC0D110361 /* TouchTestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF8A52EF7FDF36AD50EB46E6 /* TouchTestCase.swift */; };
 		DED553F0B790D3E9B879A2B0 /* backward_references_hq.c in Sources */ = {isa = PBXBuildFile; fileRef = 3E486EE89DC79A553B7652ED /* backward_references_hq.c */; };
 		DEE995F0224B16B1CD049E28 /* ConfirmationCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B245C1EE0A8EE891427D6F0 /* ConfirmationCoordinatorTests.swift */; };
+		E0B4EFB56CC45983A7795160 /* ScreenCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12E278C89A9D14CC6AD38556 /* ScreenCaptureTests.swift */; };
 		E14BE7A2751635B348306C8C /* UITestFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55F27641DC463E0D33824CDC /* UITestFixture.swift */; };
 		E1A5C4BC761A3B616D91EA19 /* static_dict_lut.c in Sources */ = {isa = PBXBuildFile; fileRef = 871FD7A8866F5FAA37CA6A7A /* static_dict_lut.c */; };
 		E200912BE01EBFEB8C4A0DF0 /* LookDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DD07C2833EF65BEA2352872 /* LookDraft.swift */; };
@@ -374,6 +376,7 @@
 		0F3818B64A3CD99A6C400D02 /* MenuBarPopoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPopoverView.swift; sourceTree = "<group>"; };
 		0F64F1CCC83BF82FC6892E47 /* LumenDeskTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LumenDeskTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		106A9365A3408FF1A01DECF8 /* RoomLiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomLiveView.swift; sourceTree = "<group>"; };
+		12E278C89A9D14CC6AD38556 /* ScreenCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureTests.swift; sourceTree = "<group>"; };
 		12F954DE4E5194A9AA02265A /* histogram_inc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = histogram_inc.h; sourceTree = "<group>"; };
 		137DF0F829B6B53F9C00F78E /* IlsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IlsClient.swift; sourceTree = "<group>"; };
 		13DEAF6C5E73F5D4F79D11F5 /* dictionary.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = dictionary.c; sourceTree = "<group>"; };
@@ -527,6 +530,7 @@
 		ADBBCEC612FAF353A31EEBD0 /* NanoleafPanelDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NanoleafPanelDesign.swift; sourceTree = "<group>"; };
 		AE4F68CCD97852F1A49C01F7 /* NanoleafCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NanoleafCredentialStore.swift; sourceTree = "<group>"; };
 		AF298F9C6AA2F4F5A716803F /* block_splitter.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = block_splitter.h; sourceTree = "<group>"; };
+		AF8A52EF7FDF36AD50EB46E6 /* TouchTestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchTestCase.swift; sourceTree = "<group>"; };
 		B10686F115FAA2465736F859 /* libBrotli.a */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = archive.ar; path = libBrotli.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20F6B7996CCE2E2B3EB0EF2 /* BrotliBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = BrotliBridge.h; sourceTree = "<group>"; };
 		B29F6A903470F16D2BAFB5C4 /* hash_to_binary_tree_inc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = hash_to_binary_tree_inc.h; sourceTree = "<group>"; };
@@ -647,6 +651,8 @@
 			isa = PBXGroup;
 			children = (
 				1A3D6D2F697A5CB120102F28 /* RoomSmokeTests.swift */,
+				12E278C89A9D14CC6AD38556 /* ScreenCaptureTests.swift */,
+				AF8A52EF7FDF36AD50EB46E6 /* TouchTestCase.swift */,
 			);
 			path = LumenDeskUITests;
 			sourceTree = "<group>";
@@ -1336,6 +1342,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				79D53BD0FFA983C318E4B55B /* RoomSmokeTests.swift in Sources */,
+				E0B4EFB56CC45983A7795160 /* ScreenCaptureTests.swift in Sources */,
+				DE89FC41D331B4DC0D110361 /* TouchTestCase.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

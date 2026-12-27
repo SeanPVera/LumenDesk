@@ -258,17 +258,13 @@ struct RoomCanvasShellView: View {
     @ViewBuilder
     private var navigation: some View {
         if usesCompactNavigation {
-            NavigationStack(path: Binding(
-                get: { session.compactPath },
-                set: { session.setCompactPath($0) }
-            )) {
+            CompactRoomStack(session: session) {
                 RoomCanvasSidebar(session: session, isCompact: true)
-                    .navigationDestination(for: RoomCanvasRoute.self) { route in
-                        switch route {
-                        case .room: roomDetail
-                        case .light: lightDetail
-                        }
-                    }
+            } destination: { route in
+                switch route {
+                case .room: roomDetail
+                case .light: lightDetail
+                }
             }
         } else {
             NavigationSplitView {
@@ -449,6 +445,39 @@ struct RoomCanvasShellView: View {
     }
 }
 
+/// The one-column navigation stack. It keeps a path of its own and trades
+/// changes with the session, once per change in either direction. Bound to the
+/// session directly, the path looked new every time anything in the session
+/// published; two of those in one frame and SwiftUI dropped the push ("bound
+/// path tried to update multiple times per frame"), so Open did nothing.
+private struct CompactRoomStack<Root: View, Destination: View>: View {
+    @ObservedObject var session: RoomCanvasSessionStore
+    private let root: Root
+    private let destination: (RoomCanvasRoute) -> Destination
+    @State private var path: [RoomCanvasRoute]
+
+    init(session: RoomCanvasSessionStore, @ViewBuilder root: () -> Root,
+         @ViewBuilder destination: @escaping (RoomCanvasRoute) -> Destination) {
+        self.session = session
+        self.root = root()
+        self.destination = destination
+        // Arriving from a split view, by rotation or a narrower window, opens
+        // on whatever was open there.
+        _path = State(initialValue: session.compactPath)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            root.navigationDestination(for: RoomCanvasRoute.self, destination: destination)
+        }
+        .onChange(of: session.compactPath) { wanted in
+            if path != wanted { path = wanted }
+        }
+        // Back, or a swipe from the edge.
+        .onChange(of: path) { shown in session.setCompactPath(shown) }
+    }
+}
+
 private struct RoomCanvasSidebar: View {
     @EnvironmentObject private var manager: LightManager
     @ObservedObject var session: RoomCanvasSessionStore
@@ -460,20 +489,23 @@ private struct RoomCanvasSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                LumenHexMark(size: 26)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("LumenDesk")
-                        .font(.polarDisplay(17, weight: .bold))
-                    Text("Lighting instrument")
-                        .font(.polarUI(12))
-                        .foregroundStyle(Polar.meter)
+            // The navigation bar already says LumenDesk on a compact window.
+            if !isCompact {
+                HStack(spacing: 10) {
+                    LumenHexMark(size: 26)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("LumenDesk")
+                            .font(.polarDisplay(17, weight: .bold))
+                        Text("Lighting instrument")
+                            .font(.polarUI(12))
+                            .foregroundStyle(Polar.meter)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
-            .padding(.bottom, 14)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {

@@ -198,8 +198,8 @@ final class RoomCanvasSessionStore: ObservableObject {
     func setCompactPath(_ path: [RoomCanvasRoute]) {
         if !path.contains(.light), editorDeviceID != nil { editorDeviceID = nil }
         if path.isEmpty {
-            isSelecting = false
-            isArranging = false
+            if isSelecting { isSelecting = false }
+            if isArranging { isArranging = false }
         }
         if compactPath != path { compactPath = path }
     }

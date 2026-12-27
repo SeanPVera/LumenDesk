@@ -163,13 +163,16 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             test
 
-      - name: Keep the result bundle of a failed run
-        if: failure()
+      # Kept from a passing run too: it holds a picture of every main screen
+      # (ScreenCaptureTests), and a recording of any test that failed.
+      - name: Keep the result bundle
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: ios-ui-smoke-results
           path: ${{ runner.temp }}/iOS-UI.xcresult
           if-no-files-found: warn
+          retention-days: 14
 
   package-ios:
     name: Package iOS IPA

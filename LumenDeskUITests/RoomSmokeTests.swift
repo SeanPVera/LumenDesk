@@ -2,61 +2,7 @@ import XCTest
 
 /// The everyday path on an iPhone, by touch: find lights, make a room, control
 /// one light, compose and preview a Look, and find it again after a relaunch.
-///
-/// Each test launches the app over simulated lights and storage of its own
-/// (`UITestFixture`), so nothing here can reach a real light, a microphone or
-/// a person's saved rooms.
-@MainActor
-final class RoomSmokeTests: XCTestCase {
-    private var app: XCUIApplication!
-    private let patience: TimeInterval = 10
-
-    override func setUp() async throws {
-        continueAfterFailure = false
-        app = XCUIApplication()
-        app.launchEnvironment["LUMENDESK_UI_FIXTURE"] = UUID().uuidString
-    }
-
-    private func launch(_ scenario: String) {
-        app.launchEnvironment["LUMENDESK_UI_SCENARIO"] = scenario
-        app.launch()
-    }
-
-    // MARK: Finding things
-
-    private func element(_ identifier: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-    }
-
-    @discardableResult
-    private func see(_ identifier: String, _ why: String = "", file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let found = element(identifier)
-        XCTAssertTrue(found.waitForExistence(timeout: patience), "\(identifier) never appeared. \(why)", file: file, line: line)
-        return found
-    }
-
-    /// Scrolls until an element can really be touched, then touches it.
-    private func tap(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
-        let target = see(identifier, file: file, line: line)
-        for _ in 0..<8 where !target.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(target.isHittable, "\(identifier) can't be reached", file: file, line: line)
-        target.tap()
-    }
-
-    private func value(_ identifier: String) -> String { see(identifier).value as? String ?? "" }
-
-    private func wait(for identifier: String, toRead expected: String, file: StaticString = #filePath, line: UInt = #line) {
-        let match = expectation(for: NSPredicate(format: "value CONTAINS %@", expected), evaluatedWith: see(identifier))
-        XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: patience), .completed,
-                       "\(identifier) reads \(value(identifier)), not \(expected)", file: file, line: line)
-    }
-
-    private func dim(to position: CGFloat) {
-        see("room-brightness").adjust(toNormalizedSliderPosition: position)
-    }
-
-    // MARK: Tests
-
+final class RoomSmokeTests: TouchTestCase {
     func testFreshLaunchToASavedLookAfterRelaunch() {
         launch("fresh")
         // Nothing is searched before it is asked for.
@@ -77,9 +23,8 @@ final class RoomSmokeTests: XCTestCase {
         let before = value("light-row-Lamp")
         tap("light-row-Bedside")
         XCTAssertEqual(see("room-dock-title").label, "Bedside")
-        dim(to: 0.2)
-        let dimmed = expectation(for: NSPredicate(format: "value != %@", before), evaluatedWith: see("light-row-Bedside"))
-        wait(for: [dimmed], timeout: patience)
+        see("room-brightness").adjust(toNormalizedSliderPosition: 0.2)
+        wait("value != %@", before, for: "light-row-Bedside")
         for name in ["Lamp", "Shelf", "Desk"] { XCTAssertEqual(value("light-row-\(name)"), before, "\(name) was changed too") }
         let bedside = value("light-row-Bedside")
 
@@ -93,17 +38,13 @@ final class RoomSmokeTests: XCTestCase {
         XCTAssertEqual(value("composer-include-Lamp"), "Not included")
 
         // Preview exactly the light that was chosen, then take it back.
-        app.switches["composer-preview"].firstMatch.tap()
-        let shown = expectation(for: NSPredicate(format: "label CONTAINS %@", "Shown on 1 of 1 light"),
-                                evaluatedWith: see("composer-preview-status"))
-        wait(for: [shown], timeout: patience)
-        app.switches["composer-preview"].firstMatch.tap()
-        let off = expectation(for: NSPredicate(format: "label BEGINSWITH %@", "Preview off"),
-                              evaluatedWith: see("composer-preview-status"))
-        wait(for: [off], timeout: patience)
+        flip("composer-preview")
+        wait("label CONTAINS %@", "Shown on 1 of 1 light", for: "composer-preview-status")
+        flip("composer-preview")
+        wait("label BEGINSWITH %@", "Preview off", for: "composer-preview-status")
         tap("composer-save")
         XCTAssertTrue(element("composer-save").waitForNonExistence(timeout: patience))
-        wait(for: "light-row-Bedside", toRead: bedside)
+        wait("value == %@", bedside, for: "light-row-Bedside")
         for name in ["Lamp", "Shelf", "Desk"] { XCTAssertEqual(value("light-row-\(name)"), before) }
 
         app.terminate()
@@ -118,16 +59,18 @@ final class RoomSmokeTests: XCTestCase {
         for _ in 0..<2 {
             tap("room-row-Bedroom")
             see("room-dock")
-            app.navigationBars["Bedroom"].buttons.firstMatch.tap()
+            goBack(from: "Bedroom")
             XCTAssertTrue(see("room-row-Bedroom").isHittable)
         }
-        // From a light, Back lands on its room and not on the list.
+        // From a light, Back lands on its room and not on the list. More than
+        // once, because a dropped push only shows after some coming and going.
         tap("room-row-Bedroom")
         tap("light-row-Bedside")
-        tap("room-dock-open")
-        XCTAssertTrue(app.navigationBars["Bedside"].waitForExistence(timeout: patience))
-        app.navigationBars["Bedside"].buttons.firstMatch.tap()
-        see("room-dock")
+        for _ in 0..<3 {
+            tap("room-dock-open")
+            goBack(from: "Bedside")
+            see("room-dock")
+        }
     }
 
     func testBackFromAPainterKeepsADraftAndAppliesNothing() {
@@ -136,13 +79,9 @@ final class RoomSmokeTests: XCTestCase {
         tap("light-row-Strip")
         tap("room-dock-open")
         XCTAssertTrue(app.navigationBars["Strip"].waitForExistence(timeout: patience))
-        let all = app.buttons["All"].firstMatch
-        for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
-        all.tap()
-        let red = app.buttons["Paint Red"].firstMatch
-        for _ in 0..<8 where !red.isHittable { app.swipeUp(velocity: .slow) }
-        red.tap()
-        app.navigationBars["Strip"].buttons.firstMatch.tap()
+        tap(app.buttons["All"].firstMatch, "All")
+        tap(app.buttons["Paint Red"].firstMatch, "Paint Red")
+        goBack(from: "Strip")
 
         see("room-dock")
         tap("room-dock-open")
@@ -155,6 +94,7 @@ final class RoomSmokeTests: XCTestCase {
         tap("room-row-Bedroom")
         tap("compose")
         tap("composer-include-Lamp")
+        XCTAssertEqual(value("composer-include-Lamp"), "Not included")
         tap("composer-close")
         let keep = app.buttons["Keep editing"].firstMatch
         XCTAssertTrue(app.buttons["Discard changes"].firstMatch.waitForExistence(timeout: patience))
@@ -174,7 +114,7 @@ final class RoomSmokeTests: XCTestCase {
             tap("settings-\(page)")
             XCTAssertTrue(app.navigationBars[page].waitForExistence(timeout: patience), page)
             XCTAssertTrue(app.buttons["settings-done"].firstMatch.isHittable, "Done is covered on \(page)")
-            app.navigationBars[page].buttons.firstMatch.tap()
+            goBack(from: page)
         }
         app.buttons["settings-done"].firstMatch.tap()
         XCTAssertTrue(see("room-row-Bedroom").isHittable)
@@ -198,7 +138,7 @@ final class RoomSmokeTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Bedside"].waitForExistence(timeout: patience))
         app.swipeUp()
         app.swipeDown()
-        app.navigationBars["Bedside"].buttons.firstMatch.tap()
+        goBack(from: "Bedside")
         XCTAssertEqual(value("light-row-Bedside"), output)
     }
 }

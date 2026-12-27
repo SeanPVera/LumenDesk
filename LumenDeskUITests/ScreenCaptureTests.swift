@@ -13,7 +13,10 @@ final class ScreenCaptureTests: TouchTestCase {
         openBedroom()
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        see("room-dock")
+        let turned = Date().addingTimeInterval(patience)
+        while app.frame.width < app.frame.height, Date() < turned { settle(0.3) }
+        settle(1.5)
+        XCTAssertTrue(see("room-brightness").isHittable)
         keep("default-14-landscape")
     }
 
@@ -64,7 +67,7 @@ final class ScreenCaptureTests: TouchTestCase {
 
         launch("bedroom")
         tap("Settings")
-        see("settings-Network")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: patience))
         keep("\(size)-10-settings")
         tap("settings-Network")
         tap("Pair a Nanoleaf controller")
@@ -86,6 +89,8 @@ final class ScreenCaptureTests: TouchTestCase {
         tap("room-row-Bedroom")
         see("room-dock")
     }
+
+    private func settle(_ time: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(time)) }
 
     /// Attached whether or not the test passes, so somebody can look.
     private func keep(_ name: String) {

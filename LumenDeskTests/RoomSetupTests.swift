@@ -16,6 +16,21 @@ final class RoomSetupTests: XCTestCase {
         return .resolve(evidence)
     }
 
+    /// Rows that move while a search runs send a tap to the wrong light.
+    func testLightsKeepTheirRowsWhileTheSearchRuns() {
+        struct Row: Identifiable { let id: String }
+        func arranged(_ order: FirstSeenOrder, _ ids: [String]) -> [String] { order.arrange(ids.map(Row.init)).map(\.id) }
+        var order = FirstSeenOrder()
+        order.add(["shelf", "strip"])
+        // Named, the lights sort differently, and two more have answered.
+        XCTAssertEqual(arranged(order, ["bedside", "desk", "shelf", "strip"]), ["shelf", "strip", "bedside", "desk"])
+        order.add(["bedside", "desk", "shelf", "strip"])
+        XCTAssertEqual(arranged(order, ["strip", "desk", "shelf", "bedside"]), ["shelf", "strip", "bedside", "desk"])
+        // One that goes leaves the others where they were, and gets its place back.
+        XCTAssertEqual(arranged(order, ["strip", "desk", "bedside"]), ["strip", "bedside", "desk"])
+        XCTAssertEqual(arranged(FirstSeenOrder(), ["a", "b"]), ["a", "b"])
+    }
+
     func testSilenceIsNeverCalledADeniedPermission() {
         XCTAssertEqual(outcome { _ in }, .nothingAnswered(interfaces: "en0 192.0.2.5/24"),
                        "Empty addresses are what a sweep finds, not a refusal")

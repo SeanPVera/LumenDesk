@@ -111,3 +111,23 @@ struct RoomSetupDraft: Equatable {
         }
     }
 }
+
+/// Keeps the rows of a list that is still filling where they first appeared,
+/// with new ones at the end. Lights answer over several seconds and are named a
+/// moment later; sorted again each time, rows moved under the finger and a tap
+/// meant for one light landed on another.
+struct FirstSeenOrder: Equatable {
+    private(set) var ids: [String] = []
+
+    mutating func add(_ present: [String]) {
+        for id in present where !ids.contains(id) { ids.append(id) }
+    }
+
+    /// `rows` in the order they were first seen. One not seen yet goes last.
+    func arrange<Row: Identifiable>(_ rows: [Row]) -> [Row] where Row.ID == String {
+        let place = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        return rows.enumerated()
+            .sorted { (place[$0.element.id] ?? ids.count + $0.offset) < (place[$1.element.id] ?? ids.count + $1.offset) }
+            .map(\.element)
+    }
+}

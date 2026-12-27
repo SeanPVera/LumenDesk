@@ -8,7 +8,11 @@ final class RoomSmokeTests: TouchTestCase {
         // Nothing is searched before it is asked for.
         XCTAssertTrue(see("try-sample-room").isHittable)
         tap("find-lights")
+        // Straight away, while the search is still running, as people do.
         for name in ["Bedside", "Lamp", "Shelf", "Desk"] { tap("add-\(name)") }
+        for name in ["Bedside", "Lamp", "Shelf", "Desk"] {
+            XCTAssertEqual(value("add-\(name)"), "Added", "A tap meant for \(name) went somewhere else")
+        }
         tap("setup-continue")
         let room = see("new-room-name")
         room.tap()

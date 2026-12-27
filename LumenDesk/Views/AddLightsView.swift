@@ -68,6 +68,7 @@ struct AddOrRepairRoomView: View {
     @State private var placementSelection: Set<String> = []
     @State private var isArranging: Bool = AddOrRepairRoomView.arrangesFreely
     @State private var started = false
+    @State private var rowOrder = FirstSeenOrder()
 
     #if os(iOS)
     private static let arrangesFreely = false
@@ -91,6 +92,23 @@ struct AddOrRepairRoomView: View {
     private var unpairedControllers: [NanoleafCandidate] {
         let known = Set(manager.devices.filter { $0.brand == .nanoleaf }.map(\.address))
         return manager.nanoleafCandidates.filter { !known.contains($0.endpoint.host) }
+    }
+
+    /// A row of step 1: a light, or a controller to pair first.
+    private enum DiscoveryRow: Identifiable {
+        case light(LightDevice)
+        case controller(NanoleafCandidate)
+
+        var id: String {
+            switch self {
+            case .light(let device): return device.id
+            case .controller(let candidate): return "controller:\(candidate.id)"
+            }
+        }
+    }
+
+    private var discoveryRows: [DiscoveryRow] {
+        rowOrder.arrange(manager.devices.map(DiscoveryRow.light) + unpairedControllers.map(DiscoveryRow.controller))
     }
 
     var body: some View {
@@ -291,19 +309,22 @@ struct AddOrRepairRoomView: View {
 
     // MARK: Step 1 · Find lights
 
+    /// Nothing here moves while the search runs: people start tapping Add as
+    /// soon as the first light shows.
     private var discoverStep: some View {
-        VStack(alignment: .leading, spacing: PolarSpacing.md) {
+        let rows = discoveryRows
+        return VStack(alignment: .leading, spacing: PolarSpacing.md) {
             DiscoveryOutcomeCard(tryAgain: { manager.findLights() },
-                                 openSampleRoom: manager.devices.isEmpty ? openSampleRoom : nil)
-            if !manager.devices.isEmpty || !unpairedControllers.isEmpty {
+                                 openSampleRoom: manager.devices.isEmpty ? openSampleRoom : nil,
+                                 keepsItsHeight: !rows.isEmpty)
+            if !rows.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(manager.devices.enumerated()), id: \.element.id) { index, device in
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         if index > 0 { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
-                        discoveryRow(device)
-                    }
-                    ForEach(unpairedControllers) { candidate in
-                        Rectangle().fill(Polar.ruleSoft).frame(height: 1)
-                        controllerRow(candidate)
+                        switch row {
+                        case .light(let device): discoveryRow(device)
+                        case .controller(let candidate): controllerRow(candidate)
+                        }
                     }
                 }
                 .background(RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous).fill(Polar.desk))
@@ -317,6 +338,8 @@ struct AddOrRepairRoomView: View {
             .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
             .disabled(manager.isDemoMode)
         }
+        .onAppear { rowOrder.add(rows.map(\.id)) }
+        .onChange(of: rows.map(\.id)) { rowOrder.add($0) }
     }
 
     private func modelLine(_ device: LightDevice) -> String {
@@ -698,14 +721,34 @@ struct DiscoveryOutcomeCard: View {
     let tryAgain: () -> Void
     /// Offered when there is nothing to choose from.
     var openSampleRoom: (() -> Void)? = nil
+    /// With a list below it, the card is as tall while it searches as it will
+    /// be afterwards. Search again arriving at the end of a search pushed the
+    /// whole list down as people tapped it.
+    var keepsItsHeight: Bool = false
 
     private static let localNetworkPane = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"
+    private static let ordinaryStates: [DiscoveryOutcome] = [
+        .searching(phase: "Probing the local network"), .found(responding: 1, known: 1)
+    ]
 
     var body: some View {
         let outcome = manager.discoveryOutcome
-        VStack(alignment: .leading, spacing: 10) {
+        ZStack(alignment: .topLeading) {
+            if keepsItsHeight {
+                ForEach(Self.ordinaryStates.indices, id: \.self) { content(Self.ordinaryStates[$0]).hidden() }
+            }
+            content(outcome)
+        }
+        .polarPanel(fill: Polar.desk, radius: Polar.radiusCard, padding: 14)
+        .onChange(of: outcome.title) { ScreenReader.announce($0) }
+    }
+
+    private func content(_ outcome: DiscoveryOutcome) -> some View {
+        var isSearching = false
+        if case .searching = outcome { isSearching = true }
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                if manager.isScanning {
+                if isSearching {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: symbol(outcome))
@@ -713,7 +756,7 @@ struct DiscoveryOutcomeCard: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(manager.isDemoMode && !manager.isScanning ? "Sample Room lights" : outcome.title)
+                    Text(manager.isDemoMode && !isSearching ? "Sample Room lights" : outcome.title)
                         .font(.polarUI(15, weight: .semibold))
                     Text(manager.isDemoMode ? "These lights are simulated. Nothing here reaches a real one." : outcome.detail)
                         .font(.polarUI(12))
@@ -724,15 +767,14 @@ struct DiscoveryOutcomeCard: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("discovery-outcome")
-            if !manager.isScanning {
+            if !isSearching || keepsItsHeight {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { actions(outcome) }
                     VStack(alignment: .leading, spacing: 8) { actions(outcome) }
                 }
+                .disabled(isSearching)
             }
         }
-        .polarPanel(fill: Polar.desk, radius: Polar.radiusCard, padding: 14)
-        .onChange(of: outcome.title) { ScreenReader.announce($0) }
     }
 
     @ViewBuilder

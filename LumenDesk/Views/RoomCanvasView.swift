@@ -2282,6 +2282,7 @@ private struct LookShelf: View {
     @State private var renamingLookID: UUID? = nil
     @State private var renamedLookName: String = ""
     @State private var showingHistoryFor: LightingScene? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Everything on the shelf goes to these lights and no others.
     private var ids: Set<String> { target.deviceIDs(in: manager.devices(in: room).map(\.id)) }
@@ -2290,30 +2291,44 @@ private struct LookShelf: View {
         return manager.scenes.filter { !Set($0.snapshots.keys).isDisjoint(with: members) }
     }
 
+    private func shelfHeading(_ ids: Set<String>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Looks")
+                .font(LumenType.display(size: 18, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(ids.isEmpty ? "No lights selected, so nothing here can be applied" : "Applies to \(targetTitle)")
+                .font(LumenType.body(size: 12))
+                .foregroundStyle(Lumen.meter)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("shelf-target")
+            if ids.isEmpty {
+                Button("Use the whole room", action: targetWholeRoom)
+                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+            }
+        }
+    }
+
+    private var composeButton: some View {
+        Button(action: compose) {
+            Label("Compose", systemImage: "paintpalette")
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .accessibilityIdentifier("compose")
+    }
+
     var body: some View {
         let ids = ids
         VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Looks")
-                        .font(LumenType.display(size: 18, weight: .bold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(ids.isEmpty ? "No lights selected, so nothing here can be applied" : "Applies to \(targetTitle)")
-                        .font(LumenType.body(size: 12))
-                        .foregroundStyle(Lumen.meter)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("shelf-target")
-                    if ids.isEmpty {
-                        Button("Use the whole room", action: targetWholeRoom)
-                            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                    }
+            // Beside a big button there is no room for a long name.
+            if typeSize.isAccessibilitySize {
+                shelfHeading(ids)
+                composeButton
+            } else {
+                HStack(alignment: .top) {
+                    shelfHeading(ids)
+                    Spacer(minLength: 8)
+                    composeButton
                 }
-                Spacer(minLength: 8)
-                Button(action: compose) {
-                    Label("Compose", systemImage: "paintpalette")
-                }
-                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                .accessibilityIdentifier("compose")
             }
 
             LookPreviewBar(owner: .shelf(roomID: room.id))

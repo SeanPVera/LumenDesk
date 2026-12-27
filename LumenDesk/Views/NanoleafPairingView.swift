@@ -376,6 +376,8 @@ struct NanoleafPairingView: View {
             Text("\(number)")
                 .font(.polarMono(12, weight: .bold))
                 .foregroundStyle(active ? .white : Polar.meter)
+                // The circle is a fixed drawing, so the number stays inside it.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .frame(width: 24, height: 24)
                 .background(Circle().fill(active ? Polar.accentFill : Polar.raised))
             content()

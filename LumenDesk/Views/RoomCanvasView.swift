@@ -440,8 +440,15 @@ struct RoomCanvasShellView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, usesCompactNavigation && session.compactPath == [.room]
-                 ? session.bottomChromeHeight + 8 : 76)
+        .padding(.bottom, showsPinnedControls ? session.bottomChromeHeight + 8 : 76)
+    }
+
+    /// Whether the room's pinned controls are on screen, for a message to sit
+    /// above and not on.
+    private var showsPinnedControls: Bool {
+        guard session.bottomChromeHeight > 0 else { return false }
+        if usesCompactNavigation { return session.compactPath == [.room] }
+        return session.selectedRoomID != nil && session.editorDeviceID == nil
     }
 }
 
@@ -830,6 +837,7 @@ private struct RoomCanvasWorkspace: View {
         GeometryReader { geometry in
             if geometry.size.width >= 880 {
                 wideLayout(width: geometry.size.width)
+                    .onAppear { if session.bottomChromeHeight > 0 { session.bottomChromeHeight = 0 } }
             } else {
                 compactLayout
             }
@@ -839,7 +847,7 @@ private struct RoomCanvasWorkspace: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .onDisappear { session.isArranging = false }
+        .onDisappear { if session.isArranging { session.isArranging = false } }
     }
 
     // MARK: Layouts
@@ -1253,8 +1261,8 @@ struct DirectionARoomField: View {
             let horizontalInset: CGFloat = compactWidth ? 34 : 54
             let verticalInset: CGFloat = condensed ? 42 : 46
             // Names stop fitting well before orbs do; the list below has them.
-            let dense = compactWidth && Self.isDense(count: lights.count + missing.count,
-                                                     usableWidth: geometry.size.width - horizontalInset * 2)
+            let dense = compactWidth && Self.isDense(labels(size: geometry.size, horizontalInset: horizontalInset,
+                                                            verticalInset: verticalInset))
             ZStack {
                 stageFloor(size: geometry.size, horizontalInset: horizontalInset,
                            verticalInset: verticalInset, compact: compactWidth, condensed: condensed)
@@ -1399,10 +1407,46 @@ struct DirectionARoomField: View {
         if caught != selection { selection = caught }
     }
 
-    /// Whether default places leave less room between neighbours than a name
-    /// needs, so lights are drawn as plain 44-point orbs.
-    static func isDense(count: Int, usableWidth: CGFloat) -> Bool {
-        count > 8 || 2 * usableWidth / CGFloat(count + 1) < 60
+    /// A light's words on a compact stage: its name, and its output below.
+    struct NodeLabel {
+        var center: CGPoint
+        var name: String
+        var output: String
+        var maxWidth: CGFloat = 72
+    }
+
+    private func labels(size: CGSize, horizontalInset: CGFloat, verticalInset: CGFloat) -> [NodeLabel] {
+        func center(_ id: String) -> CGPoint {
+            point(for: room.anchor(for: id), size: size, horizontalInset: horizontalInset, verticalInset: verticalInset)
+        }
+        return lights.map {
+            NodeLabel(center: center($0.id), name: $0.label, output: $0.isStale ? "No answer" : "100%",
+                      maxWidth: nodeWidth(for: $0, compact: true))
+        } + missing.map { NodeLabel(center: center($0.id), name: $0.name, output: "Not found", maxWidth: 96) }
+    }
+
+    /// Whether some light's words would land on another's words or orb where
+    /// they stand, so every light is drawn as a plain 44-point orb. Widths are
+    /// estimates from the two fonts, and the heights are the node's own.
+    static func isDense(_ labels: [NodeLabel]) -> Bool {
+        guard labels.count <= 8 else { return true }
+        let orb = CGRect(x: -15, y: -33, width: 30, height: 30)
+        func words(_ label: NodeLabel) -> [CGRect] {
+            [(label.name, 6.6, 10.0, 17.0), (label.output, 7.2, 28.0, 15.0)].map { text, perCharacter, top, height in
+                let width = min(CGFloat(text.count) * perCharacter, label.maxWidth - 8)
+                return CGRect(x: -width / 2, y: top, width: width, height: height)
+                    .offsetBy(dx: label.center.x, dy: label.center.y)
+                    // Touching is fine; sitting on it is not.
+                    .insetBy(dx: 2, dy: 1)
+            }
+        }
+        for (index, label) in labels.enumerated() {
+            for (other, neighbour) in labels.enumerated() where other != index {
+                let inTheWay = words(neighbour) + [orb.offsetBy(dx: neighbour.center.x, dy: neighbour.center.y)]
+                if words(label).contains(where: { word in inTheWay.contains { word.intersects($0) } }) { return true }
+            }
+        }
+        return false
     }
 
     private static func nodeHeight(condensed: Bool, dense: Bool = false) -> CGFloat {

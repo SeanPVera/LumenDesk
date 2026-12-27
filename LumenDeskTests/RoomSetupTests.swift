@@ -199,7 +199,7 @@ final class RoomSetupTests: XCTestCase {
         draft.setIncluded(true, lightID: b.id)
         draft.setIncluded(true, lightID: c.id)
         draft.place(c.id, at: PlanAnchor(x: 0.9, y: 0.9))
-        try rig.manager.commitRoomSetup(draft)
+        _ = try rig.manager.commitRoomSetup(draft)
         XCTAssertEqual(rig.manager.rooms.first { $0.id == bedroom.id }?.lightIDs, [a.id])
         let kitchen = try XCTUnwrap(rig.manager.rooms.first { $0.name == "Kitchen" })
         XCTAssertEqual(kitchen.lightIDs, [b.id, c.id])
@@ -223,7 +223,7 @@ final class RoomSetupTests: XCTestCase {
         XCTAssertEqual(RoomCommissioningProgress.unresolvedIDs(in: staged.lightIDs, manager: rig.manager), [c.id])
         XCTAssertEqual(RoomCommissioningProgress.unresolvedIDs(in: ["lifx:gone"], manager: rig.manager), ["lifx:gone"])
 
-        try rig.manager.commitRoomSetup(draft)
+        _ = try rig.manager.commitRoomSetup(draft)
         XCTAssertEqual([a.label, b.label, c.label], ["Reading", "Books", "Bedside"])
         let next = rig.relaunched().manager
         XCTAssertEqual(next.customNames[a.id], "Reading")

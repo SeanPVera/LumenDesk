@@ -103,9 +103,30 @@ final class AccessibilityTests: XCTestCase {
                 }
             }
         }
-        XCTAssertFalse(DirectionARoomField.isDense(count: 4, usableWidth: 220))
-        XCTAssertTrue(DirectionARoomField.isDense(count: 7, usableWidth: 220))
-        XCTAssertTrue(DirectionARoomField.isDense(count: 20, usableWidth: 400))
+    }
+
+    /// Names are drawn only where they don't land on each other. 277 is what a
+    /// 375-point iPhone leaves the picture.
+    func testNamesLeaveThePictureBeforeTheyOverlap() {
+        func isDense(_ names: [String], width: CGFloat = 277, height: CGFloat = 196, labelWidth: CGFloat = 72) -> Bool {
+            let places = PlanLayout.defaultAnchors(count: names.count)
+            return DirectionARoomField.isDense(zip(names, places).map { name, place in
+                .init(center: CGPoint(x: place.x * width, y: place.y * height), name: name, output: "55%", maxWidth: labelWidth)
+            })
+        }
+        XCTAssertFalse(isDense(["Bedside"]))
+        XCTAssertFalse(isDense(["Bedside", "Lamp", "Shelf", "Desk"]))
+        let sampleRoom = ["Luna Lamp", "Desk COB Strip", "Window Wash", "Shelf String Lights",
+                          "Floor Lamp", "Corner Uplighter", "Studio Shapes"]
+        // Strips and panels get a wider label than a bulb's 72.
+        XCTAssertTrue(isDense(sampleRoom, height: 256, labelWidth: 84), "Seven names don't fit an iPhone")
+        XCTAssertFalse(isDense(sampleRoom, width: 440, height: 256, labelWidth: 84))
+        XCTAssertTrue(isDense((1...20).map(String.init), width: 440, height: 336))
+        // Dragged on top of each other, two are already too many.
+        XCTAssertTrue(DirectionARoomField.isDense([
+            .init(center: CGPoint(x: 100, y: 100), name: "Bedside", output: "55%"),
+            .init(center: CGPoint(x: 120, y: 110), name: "Lamp", output: "55%")
+        ]))
     }
 
     // MARK: LD-14

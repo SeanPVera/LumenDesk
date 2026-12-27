@@ -271,6 +271,9 @@ struct LookComposerView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle").font(.polarUI(18)).lumenInteractiveTarget()
                     }
+                    .menuIndicator(.hidden)
+                    // A Mac menu button otherwise takes the whole row.
+                    .fixedSize()
                     .accessibilityLabel("More")
                     saveButton(draft)
                 }

@@ -222,11 +222,41 @@ keeping the two apart when deciding what you need:
 | Self-signed | Yes | No |
 | Developer ID, notarized | Yes | Yes |
 
+## iPhone and iPad IPA
+
+macOS distribution is a disk image. iPhone and iPad distribution is an IPA
+that AltStore or SideStore re-signs with the user's Apple ID. No Apple
+Developer Program membership is required for that path.
+
+```sh
+./scripts/package_ios.sh
+```
+
+The script builds the Release configuration for `generic/platform=iOS` with
+`CODE_SIGNING_ALLOWED=NO` and `CODE_SIGNING_REQUIRED=NO`, then writes
+`dist/LumenDesk.ipa` and `dist/LumenDesk.ipa.sha256`. The IPA is a zip whose
+root is `Payload/LumenDesk.app`, which is the layout AltStore and SideStore
+open. It stamps the same marketing version and commit-count build number as
+`package_macos.sh`.
+
+CI does the same packaging:
+
+- `.github/workflows/build.yml` uploads a **LumenDesk.ipa** artifact on every
+  pull request, `main` push, and manual run. GitHub wraps artifacts in a zip,
+  so unzip once before sideloading.
+- `.github/workflows/release.yml` attaches `LumenDesk.ipa` to the GitHub
+  Release next to the DMG, and also uploads it as a workflow artifact on
+  manual runs.
+
+The IPA is unsigned. iOS will not launch it until AltStore or SideStore
+re-signs it. After install, trust the Apple ID under Settings → General →
+VPN & Device Management, and turn on Developer Mode on iOS 16 and later.
+
 ## Versioning
 
 `Info.plist` reads `CFBundleShortVersionString` and `CFBundleVersion` from
 `$(MARKETING_VERSION)` and `$(CURRENT_PROJECT_VERSION)`, both declared in
-`project.yml`. The packaging script overrides them on the `xcodebuild` command
+`project.yml`. The packaging scripts override them on the `xcodebuild` command
 line, so a packaged build always carries its tag's version and the commit count
 as its build number. Bumping `MARKETING_VERSION` with each release still
 matters for everything else: a build run straight from Xcode reports whatever

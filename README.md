@@ -153,6 +153,32 @@ The CI workflow also builds a generic iOS device target and runs static
 analysis. LAN discovery, permissions, VoiceOver, and real fixture rendering
 still require device-level verification.
 
+### iPhone and iPad (AltStore / SideStore)
+
+GitHub Actions packages an unsigned `LumenDesk.ipa` (`Payload/LumenDesk.app`)
+from the Release iOS build. AltStore and SideStore re-sign that IPA with your
+Apple ID and install it on the device.
+
+- **Pull requests and `main`:** open the **Build** workflow run and download
+  the **LumenDesk.ipa** artifact. GitHub wraps artifacts in a zip, so unzip
+  once and sideload the inner `LumenDesk.ipa`.
+- **Tagged releases:** download `LumenDesk.ipa` from the GitHub Release,
+  alongside the macOS disk image.
+- **Manual run:** **Actions → Build → Run workflow**, or **Actions → Release
+  → Run workflow**.
+
+Requires iOS or iPadOS 16 or later. On iOS 16 and later, turn on Developer
+Mode after trusting your Apple ID. Free Apple ID installs expire after 7 days
+unless AltStore or SideStore refreshes them.
+
+To package locally on a Mac with Xcode:
+
+```sh
+./scripts/package_ios.sh
+```
+
+That writes `dist/LumenDesk.ipa`.
+
 ## Architecture
 
 - `RoomCanvasView.swift` — room session, live canvas, selection inspector,

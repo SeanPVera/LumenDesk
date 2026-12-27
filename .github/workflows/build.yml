@@ -131,3 +131,46 @@ jobs:
           name: native-visual-review
           path: ${{ runner.temp }}/LumenDesk-Direction-A-Visual-QA
           if-no-files-found: warn
+
+  package-ios:
+    name: Package iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          # The IPA build number is the commit count, matching the macOS DMG.
+          fetch-depth: 0
+
+      - name: Package unsigned IPA
+        run: ./scripts/package_ios.sh --output dist --derived-data "$RUNNER_TEMP/DerivedData/iOS-Release"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumenDesk.ipa
+          path: |
+            dist/LumenDesk.ipa
+            dist/LumenDesk.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Write download summary
+        run: |
+          SHA="$(cat dist/LumenDesk.ipa.sha256)"
+          {
+            echo "## LumenDesk.ipa"
+            echo
+            echo "Download the **LumenDesk.ipa** artifact from this run, unzip it once"
+            echo "(GitHub wraps artifacts in a zip), then sideload \`LumenDesk.ipa\` with"
+            echo "AltStore or SideStore. The IPA is unsigned; the installer re-signs it"
+            echo "with your Apple ID."
+            echo
+            echo "Requires iOS or iPadOS 16 or later."
+            echo
+            echo "\`\`\`"
+            echo "sha256  $SHA"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"

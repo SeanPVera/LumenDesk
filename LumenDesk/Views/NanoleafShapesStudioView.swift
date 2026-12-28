@@ -245,7 +245,7 @@ struct NanoleafShapesStudio: View {
             Text(selection.isEmpty ? "Select panels to edit, or choose All for the whole wall"
                  : "\(selection.count) of \(total) panels selected")
                 .font(.callout.weight(.medium))
-            HStack(spacing: 8) {
+            PolarToolRow {
                 Button("All") { selection = layout.paintableIDs }
                 Button("None") { selection = [] }.disabled(selection.isEmpty)
                 Button("Invert") { selection = layout.paintableIDs.subtracting(selection) }
@@ -339,7 +339,7 @@ struct NanoleafShapesStudio: View {
             Text(manager.isDemoMode ? "\(current)\u{00B0} \u{00B7} simulated wall" : state.summary)
                 .font(.caption).foregroundStyle(state.isFailed ? Lumen.warn : Lumen.meter)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            PolarToolRow {
                 Button { orientationDraft = NanoleafOrientation.normalized(value - 90) } label: {
                     Image(systemName: "rotate.left").accessibilityLabel("Turn left 90 degrees")
                 }
@@ -358,7 +358,7 @@ struct NanoleafShapesStudio: View {
                 }
             }
             .buttonStyle(LumenSecondaryButtonStyle(compact: true))
-            HStack(spacing: 8) {
+            PolarToolRow {
                 Button("Apply orientation") {
                     manager.requestShapesOrientation(value, for: device)
                     orientationDraft = nil
@@ -483,7 +483,7 @@ struct NanoleafShapesStudio: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
                         ForEach(FixtureColorSwatches.values, id: \.label) { swatch in
                             Button { recolor(panelColor(swatch.color), layout: layout) } label: {
-                                RoundedRectangle(cornerRadius: 2).fill(swatch.color).frame(width: 44, height: 32)
+                                RoundedRectangle(cornerRadius: 2).fill(swatch.color).frame(width: 44, height: max(32, PolarTouch.minimum))
                                     .overlay(RoundedRectangle(cornerRadius: 2).stroke(Lumen.rule, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
@@ -496,10 +496,10 @@ struct NanoleafShapesStudio: View {
                     paintColor = value
                     recolorContinuously(panelColor(value), layout: layout)
                 }), supportsOpacity: false)
-                HStack(spacing: 8) {
+                PolarToolRow {
                     TextField("#RRGGBB", text: $hexDraft)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 120)
+                        .frame(width: 120)
                         .onSubmit { paintHex(layout) }
                         .accessibilityLabel("Exact colour as hex")
                     Button("Set exact colour") { paintHex(layout) }
@@ -514,7 +514,7 @@ struct NanoleafShapesStudio: View {
                                    if editing { session.beginContinuousEdit() } else { session.endContinuousEdit() }
                                }
                            })
-                HStack(spacing: 8) {
+                PolarToolRow {
                     Button("Turn off") { shapes.edit(deviceID) { $0.edit { $0.setIntensity(0, panels: targets) } } }
                     Button("Full intensity") { shapes.edit(deviceID) { $0.edit { $0.setIntensity(1, panels: targets) } } }
                 }
@@ -530,19 +530,13 @@ struct NanoleafShapesStudio: View {
                 get: { isPreviewing },
                 set: { shapes.setPreviewing($0, for: deviceID) }))
                 .disabled(device.isStale)
-            HStack(spacing: 8) {
-                Button("Apply to wall") { applyDraft(session) }
-                    .buttonStyle(LumenPrimaryButtonStyle())
-                    .disabled(!session.hasUnappliedChanges && wall.claim == .design)
-                Button("Discard draft") {
-                    let message = shapes.endSession(deviceID)
-                    studioMessage = message
-                }
-                .buttonStyle(LumenSecondaryButtonStyle(compact: true))
-            }
-            Text("Apply makes the draft the wall\u{2019}s design and adds one step to Undo. Discard drops it and, if you were previewing, puts back what the wall showed before.")
-                .font(.caption).foregroundStyle(Lumen.meter)
-                .fixedSize(horizontal: false, vertical: true)
+            LightDraftBar(
+                hasDraft: session.hasUnappliedChanges || wall.claim != .design,
+                applyTitle: "Apply to light",
+                note: "Apply makes the draft the wall\u{2019}s design and adds one step to Undo.",
+                apply: { applyDraft(session) },
+                discard: { studioMessage = shapes.endSession(deviceID) }
+            )
         }
     }
 
@@ -587,29 +581,27 @@ struct NanoleafShapesStudio: View {
             Text("Selected panels · \(ids.count)").font(.headline)
             Text("Exact RGB includes panel intensity. Wall brightness applies separately.")
                 .font(.caption).foregroundStyle(Lumen.meter)
-            ScrollView([.horizontal, .vertical]) {
-                VStack(spacing: 0) {
-                    ForEach(ids, id: \.self) { id in
-                        if let color = session.draft[id] {
-                            SpectrumValueRow(name: "Panel \(numbers[id] ?? 0)", color: color.rgb.swiftUIColor,
-                                             intensity: Binding(get: { shapes.session(deviceID)?.draft[id]?.intensity ?? 0 },
-                                                                set: { value in
-                                shapes.edit(deviceID) { $0.edit { $0.setIntensity(value, panels: [id]) } }
-                            }), state: session.hasUnappliedChanges ? "Draft" : "Loaded") { value in
-                                let color = panelColor(value)
-                                shapes.edit(deviceID) { $0.edit { $0.paint(color, panels: [id]) } }
-                            }
-                            .disabled(runningShow != nil)
-                        } else {
-                            HStack {
-                                Text("Panel \(numbers[id] ?? 0)").font(.caption.monospacedDigit())
-                                Spacer()
-                                Text("No draft value — paint to set").font(.caption).foregroundStyle(Lumen.meter)
-                            }.padding(.vertical, 12)
+            ExactValuesList(count: ids.count, minimumWidth: 460) {
+                ForEach(ids, id: \.self) { id in
+                    if let color = session.draft[id] {
+                        SpectrumValueRow(name: "Panel \(numbers[id] ?? 0)", color: color.rgb.swiftUIColor,
+                                         intensity: Binding(get: { shapes.session(deviceID)?.draft[id]?.intensity ?? 0 },
+                                                            set: { value in
+                            shapes.edit(deviceID) { $0.edit { $0.setIntensity(value, panels: [id]) } }
+                        }), state: session.hasUnappliedChanges ? "Draft" : "Loaded") { value in
+                            let color = panelColor(value)
+                            shapes.edit(deviceID) { $0.edit { $0.paint(color, panels: [id]) } }
                         }
+                        .disabled(runningShow != nil)
+                    } else {
+                        HStack {
+                            Text("Panel \(numbers[id] ?? 0)").font(.caption.monospacedDigit())
+                            Spacer()
+                            Text("No draft value — paint to set").font(.caption).foregroundStyle(Lumen.meter)
+                        }.padding(.vertical, 12)
                     }
-                }.frame(minWidth: 460)
-            }.frame(height: min(260, CGFloat(ids.count) * 54))
+                }
+            }
         }
     }
 
@@ -662,6 +654,7 @@ struct NanoleafShapesStudio: View {
                             }
                         }
                         .padding(.vertical, 6)
+                        .frame(minHeight: PolarTouch.minimum)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -681,7 +674,7 @@ struct NanoleafShapesStudio: View {
         let storable = session?.draft ?? shapes.designs[deviceID]
         return VStack(alignment: .leading, spacing: 10) {
             Text("Designs").font(.headline)
-            HStack(spacing: 8) {
+            PolarToolRow {
                 Button("Save in LumenDesk\u{2026}") { designName = ""; namingDesign = true }
                     .disabled(storable == nil)
                 Button("Store on the controller\u{2026}") { storeName = ""; storing = true }

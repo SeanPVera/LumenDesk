@@ -272,8 +272,10 @@ final class AudioCaptureService {
         /// picks the grant up — permission is re-checked live on every start.
         /// Never falls back to the microphone.
         case needsScreenRecording
-        /// Source could not start for a non-permission reason (mic denied on iOS,
-        /// no display, OS too old, or a capture error).
+        /// iOS only: the microphone is switched off for LumenDesk.
+        case needsMicrophone
+        /// Source could not start for a non-permission reason (the microphone
+        /// busy on iOS, no display, OS too old, or a capture error).
         case unavailable
     }
 
@@ -344,9 +346,9 @@ final class AudioCaptureService {
         }
         #else
         // iOS: microphone is the only available source (no ScreenCaptureKit).
-        startMicrophone(generation: generation) { [weak self] started in
+        startMicrophone(generation: generation) { [weak self] result in
             guard let self, self.startGeneration == generation else { return }
-            self.finishStart(started ? .started : .unavailable)
+            self.finishStart(result)
         }
         #endif
     }
@@ -397,19 +399,20 @@ final class AudioCaptureService {
     }
 
     #if os(iOS)
-    private func startMicrophone(generation: Int, completion: @escaping (Bool) -> Void) {
+    private func startMicrophone(generation: Int, completion: @escaping (AudioStartResult) -> Void) {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
-            completion(start(generation: generation))
+            completion(start(generation: generation) ? .started : .unavailable)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                 DispatchQueue.main.async {
                     guard let self, self.startGeneration == generation else { return }
-                    completion(granted && self.start(generation: generation))
+                    guard granted else { return completion(.needsMicrophone) }
+                    completion(self.start(generation: generation) ? .started : .unavailable)
                 }
             }
         default:
-            completion(false)
+            completion(.needsMicrophone)
         }
     }
 
@@ -480,7 +483,7 @@ final class AudioCaptureService {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         switch type {
         case .began:
-            guard captureMode == .live, isRunning else { return }
+            guard captureMode == .live || captureMode == .file, isRunning else { return }
             awaitingInterruptionEnd = true
             stop()
             onCaptureFailure?()
@@ -496,7 +499,7 @@ final class AudioCaptureService {
     /// A route or format change stops the engine immediately, and it can
     /// start again straight away on the new route.
     private func handleEngineStoppedBySystem() {
-        guard captureMode == .live, isRunning, !engine.isRunning else { return }
+        guard captureMode == .live || captureMode == .file, isRunning, !engine.isRunning else { return }
         stop()
         onCaptureFailure?()
         onCaptureCanResume?()
@@ -581,6 +584,7 @@ final class AudioCaptureService {
             playingFile = file
             engine.connect(player, to: engine.mainMixerNode, format: file.processingFormat)
             #if os(iOS)
+            observeAudioSessionIfNeeded()
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, options: [.mixWithOthers])
             try? session.setActive(true)

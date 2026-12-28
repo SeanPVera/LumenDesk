@@ -46,6 +46,10 @@ final class LightManager: ObservableObject {
     // Holds the last deleted room and its position for undo.
     var lastDeletedRoom: (room: Room, index: Int)? = nil
     var lastDeletedScene: (scene: LightingScene, index: Int)? = nil
+    /// Deleted rooms and Looks that can still be put back, newest first.
+    @Published var recentlyDeleted: [DeletedItem] = []
+    /// What came of the last backup file chosen, for the Backup page.
+    @Published var importReport: ConfigurationImportReport?
     var stalenessGeneration: Int = 0
     var newlyDiscoveredIDs: Set<String> = []
     var whiteModeDeviceIDs: Set<String> = []
@@ -86,6 +90,10 @@ final class LightManager: ObservableObject {
     /// Matrix and colour replies arrive separately, so by the time a colour
     /// reading reveals an outside change the zones may already be the new ones.
     var matrixBeforeReading: [String: LIFXMatrixState] = [:]
+    /// The layout each Luna was last sent and hasn't shown yet. Kept apart from
+    /// `lifxMatrixStates`, which every reading replaces: a write that never
+    /// took would otherwise be confirmed by two old readings agreeing.
+    var requestedMatrixLayouts: [String: LIFXMatrixState] = [:]
     var favoriteOrder: [FavoriteReference] = []
     @Published var recentColors: [RecentColor] = []
     var discoveryChanges: [DiscoveryChange] = []
@@ -93,12 +101,26 @@ final class LightManager: ObservableObject {
     var sceneDrafts: [UUID: LightingScene] = [:]
     @Published var lastActionSummary: String?
     @Published var rehearsalSceneID: UUID?
+    /// The running Look preview, its owner and the lights it still holds.
+    @Published var lookPreview: LookPreview?
+    /// The preview is the last thing that changed the lights, so Undo ends it.
+    var previewIsNewestChange = false
     // Per-device Govee segment layouts (COB strips, string lights, neon ropes)
     // and reusable multi-color paint jobs, both persisted across sessions.
     @Published var goveeSegmentStates: [String: GoveeSegmentState] = [:]
     @Published var goveeSegmentPresets: [GoveeSegmentPreset] = []
+    /// Unapplied Segment Studio paint jobs, by device ID. Kept apart from
+    /// `goveeSegmentStates`, which says what was last applied, so leaving the
+    /// studio with a half-finished draft never makes scenes, undo or the room
+    /// forget the layout the light is still showing.
+    @Published var goveeSegmentDrafts: [String: GoveeSegmentState] = [:]
     @Published var lifxMatrixStates: [String: LIFXMatrixState] = [:]
+    /// Unapplied Luna paint jobs, by device ID, for the same reason.
+    @Published var lifxMatrixDrafts: [String: LIFXMatrixState] = [:]
     @Published var musicModeConfiguration = MusicModeConfiguration.configuration(for: .soundcheck)
+    /// The Live response each room was given, keyed like `fixtureTopologies`.
+    /// Rooms without one follow `musicModeConfiguration`.
+    @Published var roomMusicPresets: [String: MusicModePreset] = [:]
     @Published var fixtureTopologies: [String: FixtureTopology] = [:] {
         didSet { musicFixtureCache.removeAll() }
     }
@@ -106,8 +128,8 @@ final class LightManager: ObservableObject {
     let musicModeController: AudioReactiveSessionController
 
     var errorClearTask: Task<Void, Never>?
-    var lifx: LIFXClient?
-    var govee: GoveeClient?
+    var lifx: LIFXCommanding?
+    var govee: GoveeCommanding?
     let nanoleaf: NanoleafClient
     /// Shapes arrangements, orientation, per-panel designs and live output.
     /// Views that draw a wall observe it directly, so a streamed frame never
@@ -186,6 +208,8 @@ final class LightManager: ObservableObject {
 
     // Custom display names keyed by device id, persisted across sessions.
     var customNames: [String: String] = [:]
+    /// Lights saved in rooms and Looks, as last met. See `KnownFixture`.
+    @Published var knownFixtures: [String: KnownFixture] = [:]
 
     @Published var favoriteRoomIDs: Set<UUID> = []
     @Published var favoriteSceneIDs: Set<UUID> = []
@@ -219,6 +243,8 @@ final class LightManager: ObservableObject {
         // by re-querying `devices(in: scope)` — it has to be this stored set.
         let animatedDeviceIDs: Set<String>
         let orderedDeviceIDs: [String]
+        /// What a Live run would need to start again, source included.
+        var liveShow: LiveShow?
         // Lights another app took over mid-run: a Shapes wall switched to a
         // scene chosen in the Nanoleaf app. The run stops driving them, gives
         // their controls back, and never "restores" them over that choice.
@@ -247,6 +273,13 @@ final class LightManager: ObservableObject {
         }
     }
     var effectRuns: [LightScope: EffectRun] = [:]
+    /// Live shows stopped because the app left the screen, waiting to be
+    /// resumed by choice.
+    @Published var suspendedLiveShows: [LiveShow] = []
+    /// Why the last show didn't start. Cleared by the next attempt.
+    @Published var liveFailure: LiveStartFailure?
+    /// The system refused local-network discovery outright.
+    @Published var localNetworkDenied = false
     let musicLightingRenderer = MusicLightingRenderer()
     var musicModelUpdateAt: [String: TimeInterval] = [:]
     /// Descriptors a running show renders through. Building them walks segment
@@ -270,6 +303,8 @@ final class LightManager: ObservableObject {
     var redoStack: [[LightRuntimeSnapshot]] = []
     var lastChangeTime: [String: Date] = [:]
     let undoLimit = 20
+    let defaults: UserDefaults
+    let transports: LightTransportFactory
     let coalesceWindow: TimeInterval = 1.0
 
     // MARK: - Init
@@ -283,12 +318,15 @@ final class LightManager: ObservableObject {
         commandCoordinator: CommandCoordinator? = nil,
         musicModeController: AudioReactiveSessionController? = nil,
         nanoleafClient: NanoleafClient? = nil,
+        transports: LightTransportFactory = .live,
         debugLog: DebugLog = .shared,
         changeClock: @escaping () -> Date = Date.init,
         identifyDurationNanoseconds: UInt64 = 2_000_000_000,
         identifySleep: @escaping CommandCoordinator.Sleep = { try await Task.sleep(nanoseconds: $0) }
     ) {
         let nanoleaf = nanoleafClient ?? NanoleafClient(debugLog: debugLog)
+        self.defaults = defaults
+        self.transports = transports
         self.nanoleaf = nanoleaf
         self.shapes = NanoleafShapesController(client: nanoleaf)
         self.demoWorkspaceController = demoWorkspaceController ?? DemoWorkspaceController()
@@ -306,6 +344,9 @@ final class LightManager: ObservableObject {
         favoriteIDs = persistedState.favoriteIDs
         scenes = persistedState.scenes
         customNames = persistedState.customNames
+        knownFixtures = persistedState.knownFixtures
+        recentlyDeleted = persistedState.recentlyDeleted
+        roomMusicPresets = persistedState.roomMusicPresets
         collapsedRooms = persistedState.collapsedRooms
         favoriteRoomIDs = persistedState.favoriteRoomIDs
         favoriteSceneIDs = persistedState.favoriteSceneIDs
@@ -327,6 +368,8 @@ final class LightManager: ObservableObject {
         sceneDrafts = persistedState.sceneDrafts
         goveeSegmentStates = persistedState.goveeSegmentStates
         goveeSegmentPresets = persistedState.goveeSegmentPresets
+        goveeSegmentDrafts = persistedState.goveeSegmentDrafts
+        lifxMatrixDrafts = persistedState.lifxMatrixDrafts
         musicModeConfiguration = persistedState.musicModeConfiguration
         fixtureTopologies = persistedState.fixtureTopologies
         shapes.restore(Self.shapesSnapshot(from: persistedState))
@@ -362,7 +405,7 @@ final class LightManager: ObservableObject {
         guard !hasStarted else { return }
         hasStarted = true
         do {
-            let lx = try LIFXClient()
+            let lx = try transports.lifx()
             lx.delegate = self
             self.lifx = lx
         } catch {
@@ -370,7 +413,7 @@ final class LightManager: ObservableObject {
             trace(.error, .lifx, "Could not start LIFX networking: \(error)")
         }
         do {
-            let gv = try GoveeClient(debugLog: debugLog)
+            let gv = try transports.govee(debugLog)
             gv.delegate = self
             self.govee = gv
         } catch {
@@ -421,6 +464,7 @@ final class LightManager: ObservableObject {
         scanResponseCount = 0
         lifxProbe = nil
         goveeProbe = nil
+        localNetworkDenied = false
         scanInterfaces = LocalSubnet.interfaces().map(\.description)
         if scanInterfaces.isEmpty {
             trace(.warning, .discovery, "No usable IPv4 interface; discovery has nowhere to send")
@@ -460,6 +504,8 @@ final class LightManager: ObservableObject {
                 self.logActivity(.scan, title: self.scanResponseCount == 0 ? "Scan found no lights" : "Scan completed", detail: self.scanPhase, isFailure: self.scanResponseCount == 0)
                 self.logProbeReport(self.lifxProbe, from: .lifx, running: self.lifx != nil)
                 self.logProbeReport(self.goveeProbe, from: .govee, running: self.govee != nil)
+                // Remember who was met, by name, for the next launch.
+                if !self.devices.isEmpty { self.scheduleDeferredPersistence() }
             }
         }
     }
@@ -648,7 +694,8 @@ final class LightManager: ObservableObject {
         commandCoordinator.recordObservation(
             deviceID: device.id,
             confirmedState: observed,
-            confirmsPendingCommand: confirmsPendingCommand
+            confirmsPendingCommand: confirmsPendingCommand,
+            carriesState: isStateReading
         )
         if wasMarkedStale {
             appendDiscoveryChange(device, kind: .backOnline, detail: "Responded again")
@@ -1093,18 +1140,29 @@ final class LightManager: ObservableObject {
         lastActionSummary = "Cancelled \(ids.count) queued command\(ids.count == 1 ? "" : "s")"
     }
 
-    func retryCommand(for device: LightDevice) {
-        commandCoordinator.retry(
-            deviceID: device.id,
-            refresh: { [weak self, weak device] in
-                guard let self, let device else { return }
-                self.refresh(device)
-            },
-            timedOut: { [weak self, weak device] in
-                guard let self, let device else { return }
-                self.publishError("\(device.label) did not confirm the change. Keep trying or rescan.")
-            }
-        )
+    /// Lights in `deviceIDs` whose last change failed and can be sent again.
+    func retryableDeviceIDs(in deviceIDs: Set<String>) -> Set<String> {
+        deviceIDs.filter { commandCoordinator.canRetryFailedChange(deviceID: $0) }
+    }
+
+    /// Sends failed changes again, to the lights they failed on and to no
+    /// others. This is not a connection check: it asks for the change itself.
+    @discardableResult
+    func retryFailedChanges(deviceIDs: Set<String>) -> Set<String> {
+        let failed = retryableDeviceIDs(in: deviceIDs)
+        let lights = devices.filter { failed.contains($0.id) }
+        for light in lights { commandCoordinator.retryFailedChange(deviceID: light.id) }
+        if !lights.isEmpty {
+            lastActionSummary = "Trying the failed change again on \(lights.map(\.label).joined(separator: ", "))"
+            logActivity(.recovery, title: "Retried failed change", detail: lights.map(\.label).joined(separator: ", "))
+        }
+        return Set(lights.map(\.id))
+    }
+
+    /// What the light itself last reported, as opposed to what LumenDesk has
+    /// asked it for. Nil until it has sent a state reading.
+    func lastReportedState(for deviceID: String) -> ConfirmedDeviceState? {
+        lastStateReadingAt[deviceID] == nil && !isDemoMode ? nil : confirmedStates[deviceID]
     }
 
     func commandState(for deviceID: String) -> DeviceCommandState {
@@ -1289,7 +1347,8 @@ final class LightManager: ObservableObject {
         recordChange(lights)
         for light in lights {
             setWhiteMode(light.id, white: true)
-            light.kelvin = min(9000, max(2500, kelvin))
+            // A white the light can't show is not a white it was given.
+            light.kelvin = min(light.temperatureRange.upperBound, max(light.temperatureRange.lowerBound, kelvin))
             sendColorTemperature(light, kelvin: light.kelvin)
         }
     }
@@ -1478,7 +1537,7 @@ final class LightManager: ObservableObject {
         if effect.id == "music-pulse" || effect.style == .musicPulse {
             // A favorite or scene card starts the same show as the Music
             // screen: the saved configuration, under the system Reduce Motion.
-            startMusicMode(configuration: musicModeConfiguration, scope: scope)
+            startMusicMode(configuration: musicConfiguration(for: scope), scope: scope)
             return
         }
         let targets = devices(in: scope)
@@ -1549,10 +1608,11 @@ final class LightManager: ObservableObject {
             Set(fixtures.filter { $0.resolvedRole == .off }.map(\.id))
         )
         let targets = devices(in: scope).filter { !skipped.contains($0.id) }
+        liveFailure = nil
         guard !targets.isEmpty else {
-            publishError(scope == .all
+            reportLiveFailure(scope == .all
                 ? "Discover a light before starting Music Mode."
-                : "No included lights in “\(scopeDisplayName(scope))” for Music Mode.")
+                : "No included lights in “\(scopeDisplayName(scope))” for Music Mode.", scope: scope, capture: capture)
             return
         }
 
@@ -1562,7 +1622,8 @@ final class LightManager: ObservableObject {
         let normalized = configuration.normalized(reducedMotion: motionReduced)
         guard (isDemoMode && normalized.usesSyntheticDemoPattern)
                 || musicModeController.canStartCapture(capture, replacing: scope) else {
-            publishError("Music Mode shares one audio source across rooms. Stop the other shows before selecting a different source.")
+            reportLiveFailure("Music Mode shares one audio source across rooms. Stop the other shows before selecting a different source.",
+                              scope: scope, capture: capture)
             return
         }
         cancelIdentifications(deviceIDs: Set(targets.map(\.id)), restore: true)
@@ -1579,6 +1640,8 @@ final class LightManager: ObservableObject {
             restorePreviousState: normalized.restorePreviousState,
             reducedMotion: motionReduced
         )
+        run.liveShow = LiveShow(scope: scope, configuration: normalized, capture: capture, reducedMotion: reducedMotion)
+        suspendedLiveShows.removeAll { $0.scope == scope }
         effectRuns[scope] = run
         activeEffects[scope] = effect.id
 
@@ -1616,15 +1679,22 @@ final class LightManager: ObservableObject {
                         title: "Music Mode started",
                         detail: "\(normalized.preset.displayName) · \(self.scopeDisplayName(scope))"
                     )
-                case .needsScreenRecording, .unavailable:
+                case .needsScreenRecording, .needsMicrophone, .unavailable:
                     // Failed startup is a rollback even when the user asked
                     // to keep the final look after a successful show.
                     self.stopEffect(scope: scope, restore: false)
                     self.restoreDeviceStates(run.snapshot)
-                    self.publishError(self.musicModeFailureMessage(for: result, capture: capture))
+                    self.reportLiveFailure(self.musicModeFailureMessage(for: result, capture: capture), scope: scope,
+                                           capture: capture, opensSettings: result != .unavailable)
                 }
             }
         )
+    }
+
+    private func reportLiveFailure(_ message: String, scope: LightScope, capture: MusicCapturePreference,
+                                   opensSettings: Bool = false) {
+        liveFailure = LiveStartFailure(scope: scope, capture: capture, message: message, opensSettings: opensSettings)
+        publishError(message)
     }
 
     func stopEffect(scope: LightScope, restore: Bool = true) {
@@ -1675,10 +1745,10 @@ final class LightManager: ObservableObject {
     /// macOS uses system audio (Screen Recording); iOS uses the microphone.
     func musicModeFailureMessage(for result: AudioCaptureService.AudioStartResult, capture: MusicCapturePreference) -> String {
         switch capture {
-        case .file:
-            return "Music Mode couldn't open or play that audio file. Choose an accessible, supported audio file and try again."
+        case .file(let url):
+            return "Live couldn\u{2019}t play \u{201C}\(url.lastPathComponent)\u{201D}. It may have moved, or be a format this device can\u{2019}t open. Choose the file again, or another one."
         case .midiClock:
-            return "Music Mode couldn't connect to a MIDI source. Connect your MIDI device or enable a MIDI clock output, then try again."
+            return "Live found no MIDI source. Connect a MIDI device or turn on MIDI clock in the app sending it, then start again."
         case .platformDefault:
             break
         }
@@ -1686,11 +1756,16 @@ final class LightManager: ObservableObject {
         switch result {
         case .needsScreenRecording:
             return "Music Mode needs Screen Recording permission to analyze system audio. Turn on LumenDesk in System Settings › Privacy & Security › Screen & System Audio Recording (Screen Recording on older macOS), then try again."
-        case .unavailable, .started:
+        case .unavailable, .needsMicrophone, .started:
             return "Music Mode couldn't start system-audio analysis. Make sure an audio app is playing, then try again."
         }
         #else
-        return "Music Mode needs microphone access on iPhone and iPad. Enable it in Settings › Privacy & Security › Microphone."
+        switch result {
+        case .needsMicrophone, .needsScreenRecording:
+            return "Live needs the microphone, and it\u{2019}s off for LumenDesk. Turn it on in Settings, or use an audio file instead."
+        case .unavailable, .started:
+            return "The microphone couldn\u{2019}t start. Another app or a call may be using it. Try again when it\u{2019}s free, or use an audio file."
+        }
         #endif
     }
 
@@ -1917,12 +1992,15 @@ final class LightManager: ObservableObject {
            let current = activeLIFXMatrixState(for: device.id) {
             let updated = current.settingBrightness(value)
             lifxMatrixStates[device.id] = updated
+            if requestedMatrixLayouts[device.id] != nil { requestedMatrixLayouts[device.id] = updated }
             matrixUpdate = updated
         } else {
             matrixUpdate = nil
         }
+        let firstSend = FirstSend()
         enqueueCommand(for: device, coalescingKey: "brightness", summary: "Brightness \(Int(value * 100)) percent") { [weak self, weak device] in
             guard let self, let device else { return }
+            let held = firstSend.values(of: device)
             switch device.brand {
             case .lifx:
                 if let matrixUpdate {
@@ -1932,8 +2010,8 @@ final class LightManager: ObservableObject {
                         width: matrixUpdate.width
                     )
                 } else {
-                    let hsb = device.color.hsbComponents
-                    let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(value * 65535), kelvin: UInt16(min(9000, max(1200, device.kelvin))))
+                    let hsb = held.color.hsbComponents
+                    let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(value * 65535), kelvin: UInt16(min(9000, max(1200, held.kelvin))))
                     self.lifx?.setColor(macHex: device.backendID, color: lifxColor)
                 }
             case .nanoleaf:
@@ -1983,12 +2061,14 @@ final class LightManager: ObservableObject {
         expectColor(device, color: color)
         expectNanoleafAppearance(device, appearance: .init(colorMode: "hs"))
         simulateShapesOutput(device, .solid)
+        let firstSend = FirstSend()
         enqueueCommand(for: device, coalescingKey: "color", summary: "Changing color", debounce: debounce) { [weak self, weak device] in
             guard let self, let device else { return }
+            let held = firstSend.values(of: device)
             switch device.brand {
             case .lifx:
                 let hsb = color.hsbComponents
-                let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(self.boundedBrightness(device.brightness) * 65535), kelvin: UInt16(min(9000, max(1200, device.kelvin))))
+                let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(self.boundedBrightness(held.brightness) * 65535), kelvin: UInt16(min(9000, max(1200, held.kelvin))))
                 self.lifx?.setColor(
                     macHex: device.backendID,
                     color: lifxColor,
@@ -1997,7 +2077,7 @@ final class LightManager: ObservableObject {
             case .nanoleaf:
                 let hsb = color.hsbComponents
                 self.shapes.outputReplaced(device.id, by: .solid)
-                self.nanoleaf.setState(device.backendID, NanoleafProtocol.color(hue: hsb.h, saturation: hsb.s, brightness: device.brightness))
+                self.nanoleaf.setState(device.backendID, NanoleafProtocol.color(hue: hsb.h, saturation: hsb.s, brightness: held.brightness))
             case .govee:
                 self.markSegmentsInactive(device)
                 let rgb = color.rgbComponents
@@ -2013,15 +2093,17 @@ final class LightManager: ObservableObject {
         simulateShapesOutput(device, .white)
         if device.brand == .lifx { markLIFXMatrixInactive(device) }
         expectKelvin(device, kelvin: kelvin)
+        let firstSend = FirstSend()
         enqueueCommand(for: device, coalescingKey: device.brand == .nanoleaf ? "color" : "kelvin", summary: "Color temperature \(kelvin) kelvin") { [weak self, weak device] in
             guard let self, let device else { return }
+            let held = firstSend.values(of: device)
             switch device.brand {
             case .lifx:
-                let hsb = device.color.hsbComponents
-                self.lifx?.setColor(macHex: device.backendID, color: LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: 0, brightness: UInt16(self.boundedBrightness(device.brightness) * 65535), kelvin: UInt16(kelvin)))
+                let hsb = held.color.hsbComponents
+                self.lifx?.setColor(macHex: device.backendID, color: LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: 0, brightness: UInt16(self.boundedBrightness(held.brightness) * 65535), kelvin: UInt16(kelvin)))
             case .nanoleaf:
                 self.shapes.outputReplaced(device.id, by: .white)
-                self.nanoleaf.setState(device.backendID, ["ct": ["value": kelvin], "brightness": ["value": NanoleafProtocol.percent(device.brightness)]])
+                self.nanoleaf.setState(device.backendID, ["ct": ["value": kelvin], "brightness": ["value": NanoleafProtocol.percent(held.brightness)]])
             case .govee:
                 self.markSegmentsInactive(device)
                 self.govee?.setColor(deviceID: device.backendID, r: 255, g: 255, b: 255, kelvin: kelvin)
@@ -2041,29 +2123,36 @@ final class LightManager: ObservableObject {
     }
 
     func recomputeCanUndo() {
-        canUndo = !undoStack.isEmpty || lastDeletedScene != nil || lastDeletedRoom != nil
+        canUndo = !undoStack.isEmpty || lastDeletedScene != nil || lastDeletedRoom != nil || lookPreview != nil
     }
 
     func recordChange(_ devices: [LightDevice]) {
         guard !devices.isEmpty else { return }
         cancelIdentifications(deviceIDs: Set(devices.map(\.id)), restore: true)
+        // The person is taking these lights over from any running preview.
+        // Undo goes back to before it, not to a preview nobody is holding.
+        let openings = supersedePreview(deviceIDs: Set(devices.map(\.id)))
         let now = changeClock()
         redoStack.removeAll()
         canRedo = false
-        if let last = undoStack.last,
+        if openings.isEmpty, let last = undoStack.last,
            last.count == devices.count,
            Set(last.map { $0.deviceID }) == Set(devices.map { $0.id }),
            devices.allSatisfy({ now.timeIntervalSince(lastChangeTime[$0.id] ?? .distantPast) < coalesceWindow }) {
             for d in devices { lastChangeTime[d.id] = now }
             return
         }
-        undoStack.append(devices.map { snapshot($0) })
+        undoStack.append(devices.map { openings[$0.id] ?? snapshot($0) })
         if undoStack.count > undoLimit { undoStack.removeFirst() }
         recomputeCanUndo()
         for d in devices { lastChangeTime[d.id] = now }
     }
 
     func undo() {
+        if lookPreview != nil, previewIsNewestChange {
+            stopSceneRehearsal(restore: true)
+            return
+        }
         if commandErrorUndo != nil {
             if lastDeletedScene != nil {
                 undoDeleteScene()
@@ -2169,6 +2258,7 @@ final class LightManager: ObservableObject {
             devicesByID[device.id] = device
             appendDiscoveryChange(device, kind: .new, detail: "Ready to assign to a room")
             sortDevices()
+            if isReferenced(device.id) { scheduleDeferredPersistence() }
             // UX 9: briefly flag newly discovered devices so the UI can highlight them.
             newlyDiscoveredIDs.insert(device.id)
             Task { @MainActor [weak self] in
@@ -2184,5 +2274,21 @@ final class LightManager: ObservableObject {
 
     func device(withID id: String) -> LightDevice? {
         devicesByID[id]
+    }
+}
+
+/// What a command took from the light when it first went out. Many commands
+/// carry channels nobody asked to change (LIFX sets colour and level together),
+/// read at the moment of sending so the newest value wins. Sending the same
+/// command again must repeat those values: by then the light may have reported
+/// its old state, and reading it would ask for a blend of the two.
+@MainActor
+private final class FirstSend {
+    private var sent: (color: Color, brightness: Double, kelvin: Int)?
+
+    func values(of device: LightDevice) -> (color: Color, brightness: Double, kelvin: Int) {
+        let values = sent ?? (device.color, device.brightness, device.kelvin)
+        sent = values
+        return values
     }
 }

@@ -55,6 +55,7 @@ struct NanoleafWallCanvas: View {
     var onMarquee: (Set<Int>) -> Void = { _ in }
     var onIdentify: ((Int) -> Void)?
 
+    /// The selection box, on the desktop.
     @State private var dragStart: CGPoint? = nil
     @State private var dragCurrent: CGPoint? = nil
 
@@ -180,6 +181,15 @@ struct NanoleafWallCanvas: View {
 
     // MARK: Pointer
 
+    #if os(iOS)
+    /// Taps only. A drag that starts on the wall scrolls the page, and a
+    /// panel is chosen by touching it.
+    private func selectionGesture(mapping: NanoleafCanvasMapping) -> some Gesture {
+        SpatialTapGesture().onEnded { value in
+            if let id = mapping.panelID(atScreen: NanoleafPoint(value.location.x, value.location.y), in: layout) { onTap(id) }
+        }
+    }
+    #else
     private func selectionGesture(mapping: NanoleafCanvasMapping) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
@@ -200,6 +210,7 @@ struct NanoleafWallCanvas: View {
                 }
             }
     }
+    #endif
 
     // MARK: Accessibility
 

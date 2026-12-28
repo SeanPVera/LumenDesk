@@ -55,7 +55,8 @@ enum NanoleafPairingPhase: Equatable {
 
 /// Polar "Pair Nanoleaf" sheet: 1 found on your network, 2 hold the power
 /// button with a countdown, 3 room assignment, plus success, failure and
-/// retry. Uses `LightManager.pairNanoleaf` unchanged.
+/// retry. The next action is always in the bar at the bottom, clear of the
+/// keyboard. Uses `LightManager.pairNanoleaf` unchanged.
 struct NanoleafPairingView: View {
     @EnvironmentObject private var manager: LightManager
     @Environment(\.dismiss) private var dismiss
@@ -64,6 +65,12 @@ struct NanoleafPairingView: View {
     var candidate: NanoleafCandidate? = nil
     /// Room offered first in step 3.
     var preferredRoomID: UUID? = nil
+    /// Set by Add lights, which has one destination for everything it adds and
+    /// saves nothing until it finishes. Choosing a room here changes that
+    /// destination instead of moving the light now.
+    var destination: Binding<UUID?>? = nil
+    /// The rooms on offer, including ones Add lights has not saved yet.
+    var roomChoices: [Room]? = nil
     /// Called with the new light's id after a successful pairing.
     var onPaired: ((String) -> Void)? = nil
     /// Address to pre-fill when there is no mDNS candidate (a known light
@@ -79,64 +86,81 @@ struct NanoleafPairingView: View {
     @State private var roomID: UUID? = nil
     @State private var attempt: Task<Void, Never>? = nil
     @State private var configured = false
+    /// Whether the person picked the room, rather than it being the default.
+    @State private var choseRoom = false
 
+    static let supportedModels = "Shapes, Aurora (Light Panels) and Essentials Wi\u{2011}Fi bulbs"
+
+    private var rooms: [Room] { roomChoices ?? manager.rooms }
+    private var chosenRoomID: UUID? { destination?.wrappedValue ?? roomID }
     private var selectedCandidate: NanoleafCandidate? {
         manager.nanoleafCandidates.first { $0.id == serviceID } ?? (candidate?.id == serviceID ? candidate : nil)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
+            PolarSheetHeader(title: "Pair Nanoleaf", detail: headerDetail, doneTitle: "Close") { close() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if manager.isDemoMode {
                         demoNote
                     }
+                    resultCards
                     stepFound
                     stepHold
-                    resultCards
                     stepRoom
                 }
                 .padding(PolarSpacing.md)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
         }
-        .frame(minWidth: 420, idealWidth: 520)
         .sheetFrame(minWidth: 420, idealWidth: 520, minHeight: 560, idealHeight: 640)
         .background(Polar.deck)
         .foregroundStyle(Polar.chalk)
         .interactiveDismissDisabled(phase.isBusy)
         .onAppear(perform: configure)
         .onDisappear { attempt?.cancel() }
+        .managedActionConfirmations(manager)
     }
 
     // MARK: Header
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            GlowingOrb(color: Polar.mint, level: 0.8, isOn: true, silhouette: .panels, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Pair Nanoleaf")
-                    .font(.polarDisplay(18, weight: .bold))
-                Text(headerDetail)
-                    .font(.polarUI(12))
-                    .foregroundStyle(Polar.meter)
-                    .lineLimit(1)
-            }
-            Spacer()
-            Button("Close") { close() }
-                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                .keyboardShortcut(.cancelAction)
-        }
-        .padding(PolarSpacing.md)
-        .background(Polar.desk)
-        .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
-    }
 
     private var headerDetail: String {
         if let c = selectedCandidate {
             return [c.name, c.model.map { "\($0)" }, "mDNS"].compactMap { $0 }.joined(separator: " \u{00B7} ")
         }
-        return host.isEmpty ? "Shapes or Aurora on this network" : "\(host) \u{00B7} manual address"
+        return host.isEmpty ? Self.supportedModels : "\(host) \u{00B7} manual address"
+    }
+
+    /// Always on screen, whatever the text size or keyboard: start, stop
+    /// trying, try again, or finish.
+    private var actionBar: some View {
+        Group {
+            switch phase {
+            case .ready:
+                Button { start() } label: { Text("Start pairing").frame(maxWidth: .infinity) }
+                    .buttonStyle(PolarButtonStyle(kind: .prominent))
+                    .disabled(!canStart)
+                    .accessibilityHint(canStart ? "" : "Choose a controller or type its address first")
+            case .holding, .listening:
+                Button { stop() } label: { Text("Stop trying").frame(maxWidth: .infinity) }
+                    .buttonStyle(PolarButtonStyle(kind: .quiet))
+            case .success:
+                Button { close() } label: { Text("Done").frame(maxWidth: .infinity) }
+                    .buttonStyle(PolarFilledButtonStyle(fill: Polar.mint))
+            case .failed:
+                Button { start() } label: { Text("Try again").frame(maxWidth: .infinity) }
+                    .buttonStyle(PolarButtonStyle(kind: .prominent))
+                    .disabled(!canStart)
+            }
+        }
+        .accessibilityIdentifier("pairing-action")
+        .padding(.horizontal, PolarSpacing.md)
+        .padding(.vertical, 10)
+        .background(Polar.desk)
+        .overlay(alignment: .top) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
 
     private var demoNote: some View {
@@ -167,32 +191,53 @@ struct NanoleafPairingView: View {
                         Button {
                             pick(item)
                         } label: {
-                            HStack {
-                                Image(systemName: "hexagon.fill").foregroundStyle(Polar.mint)
-                                Text(item.name)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(item.name, systemImage: "hexagon.fill")
                                 Text(item.endpoint.host).font(.polarMono(11)).foregroundStyle(Polar.meter)
-                                Spacer()
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                     }
                 }
                 if selectedCandidate == nil {
-                    HStack(spacing: 8) {
-                        TextField("IP address or local hostname", text: $host)
-                        TextField("Port", text: $port).frame(width: 70)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            hostField.frame(minWidth: 220)
+                            portField.frame(width: 84)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            hostField
+                            portField
+                        }
                     }
-                    .textFieldStyle(.roundedBorder)
                     .disabled(phase.isBusy)
                     if manager.nanoleafCandidates.isEmpty {
-                        Text(manager.nanoleafDiscoveryError ?? "Scanning for Shapes and Aurora controllers. You can also type the address from the Nanoleaf app or your router.")
-                            .font(.polarUI(11))
+                        Text(manager.nanoleafDiscoveryError ?? "Looking for \(Self.supportedModels). You can also type the address shown in the Nanoleaf app or by your router.")
+                            .font(.polarUI(12))
                             .foregroundStyle(Polar.meter)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
         }
+    }
+
+    private var hostField: some View {
+        TextField("IP address or local hostname", text: $host)
+            .textFieldStyle(.roundedBorder)
+            .networkAddressEntry()
+            .frame(minHeight: PolarTouch.minimum)
+            .accessibilityLabel("Controller address")
+            .accessibilityIdentifier("pairing-host")
+    }
+
+    private var portField: some View {
+        TextField("Port", text: $port)
+            .textFieldStyle(.roundedBorder)
+            .networkAddressEntry()
+            .frame(minHeight: PolarTouch.minimum)
+            .accessibilityLabel("Port")
     }
 
     // MARK: Step 2
@@ -202,7 +247,7 @@ struct NanoleafPairingView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Hold the controller power button 5\u{2013}7 seconds")
                     .font(.polarUI(14, weight: .semibold))
-                Text("The LED flashes when it enters pairing. Keep holding until the countdown finishes.")
+                Text("Press Start pairing, then hold. The LED flashes when it enters pairing; keep holding until the countdown finishes. An Essentials bulb has no button, so if the Nanoleaf app offers a local pairing option for it, turn that on before you start.")
                     .font(.polarUI(12))
                     .foregroundStyle(Polar.meter)
                     .fixedSize(horizontal: false, vertical: true)
@@ -215,13 +260,7 @@ struct NanoleafPairingView: View {
                               fraction: Double(elapsed) / Double(NanoleafPairingSchedule.windowSeconds),
                               caption: "Listening for auth token\u{2026}")
                 default:
-                    Button {
-                        start()
-                    } label: {
-                        Label("Start pairing", systemImage: "hexagon")
-                    }
-                    .buttonStyle(PolarButtonStyle(kind: .prominent))
-                    .disabled(!canStart)
+                    EmptyView()
                 }
             }
         }
@@ -258,32 +297,23 @@ struct NanoleafPairingView: View {
     private var resultCards: some View {
         switch phase {
         case .success:
-            resultCard(title: "Success", tint: Polar.mint,
-                       detail: "Paired \u{00B7} Confirmed\(roomName.map { " \u{00B7} Room: \($0)" } ?? "")") {
-                Button {
-                    close()
-                } label: {
-                    Text("Done").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(PolarFilledButtonStyle(fill: Polar.mint))
-            }
+            resultCard(title: "Paired", tint: Polar.mint, detail: successDetail)
         case .failed(let message):
-            resultCard(title: "Failed", tint: Polar.attention, detail: message) {
-                Button {
-                    start()
-                } label: {
-                    Text("Retry pairing").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(PolarButtonStyle(kind: .quiet))
-                .disabled(!canStart)
-            }
+            resultCard(title: "Not paired", tint: Polar.attention, detail: message)
         default:
             EmptyView()
         }
     }
 
-    private func resultCard<Action: View>(title: String, tint: Color, detail: String,
-                                          @ViewBuilder action: () -> Action) -> some View {
+    private var successDetail: String {
+        let place = roomName.map { destination == nil ? " It\u{2019}s in \($0)." : " It goes to \($0) when you finish adding lights." } ?? ""
+        // Pairing is stored with the controller, not with the room, so
+        // cancelling setup afterwards does not undo it.
+        let persists = destination == nil ? "" : " It stays paired even if you cancel setup."
+        return "The controller answered and LumenDesk can control it.\(place)\(persists)"
+    }
+
+    private func resultCard(title: String, tint: Color, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.polarUI(14, weight: .semibold))
@@ -292,12 +322,12 @@ struct NanoleafPairingView: View {
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
                 .fixedSize(horizontal: false, vertical: true)
-            action()
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Polar.stage))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(tint.opacity(0.4), lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: Step 3
@@ -307,23 +337,37 @@ struct NanoleafPairingView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Room assignment")
                     .font(.polarUI(14, weight: .semibold))
-                if manager.rooms.isEmpty {
-                    Text("Create a room in Add lights; the wall waits unassigned until then.")
+                if rooms.isEmpty {
+                    Text(destination == nil
+                         ? "You have no rooms yet. Add lights makes one; until then this light has no room."
+                         : "Choose or make its room in the next step of Add lights.")
                         .font(.polarUI(12))
                         .foregroundStyle(Polar.meter)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    FlowChips(items: manager.rooms.map { ($0.id, $0.name) }, selected: roomID) { id in
-                        roomID = id
-                        if case .success(let deviceID?) = phase {
-                            manager.assign(lightIDs: [deviceID], toRoom: id)
-                        }
+                    if destination != nil {
+                        Text("The same room as everything else you\u{2019}re adding. Nothing moves until you finish.")
+                            .font(.polarUI(12))
+                            .foregroundStyle(Polar.meter)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    FlowChips(items: rooms.map { ($0.id, $0.name) }, selected: chosenRoomID, choose: choose)
                 }
             }
         }
     }
 
-    private var roomName: String? { manager.rooms.first { $0.id == roomID }?.name }
+    private var roomName: String? { rooms.first { $0.id == chosenRoomID }?.name }
+
+    private func choose(_ id: UUID) {
+        choseRoom = true
+        if let destination {
+            destination.wrappedValue = id
+            return
+        }
+        roomID = id
+        if case .success(let deviceID?) = phase { manager.assign(lightIDs: [deviceID], toRoom: id) }
+    }
 
     // MARK: Step card
 
@@ -332,8 +376,10 @@ struct NanoleafPairingView: View {
             Text("\(number)")
                 .font(.polarMono(12, weight: .bold))
                 .foregroundStyle(active ? .white : Polar.meter)
+                // The circle is a fixed drawing, so the number stays inside it.
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(active ? Polar.accent : Polar.raised))
+                .background(Circle().fill(active ? Polar.accentFill : Polar.raised))
             content()
             Spacer(minLength: 0)
         }
@@ -360,7 +406,7 @@ struct NanoleafPairingView: View {
         }
         roomID = preferredRoomID ?? manager.rooms.first?.id
         phase = initialPhase
-        if !manager.isDemoMode { manager.scan() }
+        if !manager.isDemoMode { manager.findLights() }
     }
 
     private func pick(_ item: NanoleafCandidate) {
@@ -374,6 +420,22 @@ struct NanoleafPairingView: View {
         attempt?.cancel()
         attempt = nil
         dismiss()
+    }
+
+    private func stop() {
+        attempt?.cancel()
+        attempt = nil
+        phase = .ready
+    }
+
+    /// Puts a newly paired light in its room. One paired again keeps the room
+    /// it was in unless a different one was picked here.
+    private func settle(_ device: LightDevice) {
+        if !choseRoom, let current = manager.room(forLightID: device.id) {
+            roomID = current.id
+        } else if let roomID {
+            manager.assign(lightIDs: [device.id], toRoom: roomID)
+        }
     }
 
     private func start() {
@@ -400,10 +462,11 @@ struct NanoleafPairingView: View {
                     try await manager.pairNanoleaf(host: targetHost, port: portNumber, serviceID: service)
                     let device = manager.devices.first { $0.brand == .nanoleaf && $0.address == targetHost }
                     if let device {
-                        if let roomID { manager.assign(lightIDs: [device.id], toRoom: roomID) }
+                        if destination == nil { settle(device) }
                         onPaired?(device.id)
                     }
                     phase = .success(deviceID: device?.id)
+                    ScreenReader.announce("Paired")
                     return
                 } catch {
                     let failure = error as? NanoleafError ?? .unavailable
@@ -411,6 +474,7 @@ struct NanoleafPairingView: View {
                         phase = .failed(failure == .pairingWindowClosed
                                         ? "No token within \(NanoleafPairingSchedule.windowSeconds)s. Hold the button until the LED flashes and retry, or check Wi\u{2011}Fi."
                                         : failure.localizedDescription)
+                        ScreenReader.announce("Not paired")
                         return
                     }
                     for _ in 0..<NanoleafPairingSchedule.retryInterval {
@@ -437,8 +501,8 @@ struct FlowChips<ID: Hashable>: View {
                 let isChosen = selected == item.0
                 Button(item.1) { choose(item.0) }
                     .buttonStyle(PolarButtonStyle(kind: isChosen ? .selected : .quiet, compact: true))
-                    .lineLimit(1)
-                    .fixedSize()
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }
@@ -457,5 +521,23 @@ struct PolarFilledButtonStyle: ButtonStyle {
             .padding(.horizontal, 14)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(fill.opacity(configuration.isPressed ? 0.8 : 1)))
+            .frame(minWidth: PolarTouch.minimum, minHeight: PolarTouch.minimum)
+            .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    /// A field for an address: no capitals, no autocorrection, and a keyboard
+    /// that has a Return key as well as digits and dots.
+    func networkAddressEntry() -> some View {
+        #if os(iOS)
+        return self
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.numbersAndPunctuation)
+            .submitLabel(.done)
+        #else
+        return self
+        #endif
     }
 }

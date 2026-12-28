@@ -24,6 +24,17 @@ struct PersistedApplicationState: Codable, Equatable {
     var sceneDrafts: [UUID: LightingScene] = [:]
     var goveeSegmentStates: [String: GoveeSegmentState] = [:]
     var goveeSegmentPresets: [GoveeSegmentPreset] = []
+    /// Names of lights in rooms and Looks, so a saved light can be shown
+    /// before it is found again.
+    var knownFixtures: [String: KnownFixture] = [:]
+    /// Rooms and Looks deleted lately, newest first.
+    var recentlyDeleted: [DeletedItem] = []
+    /// Live response chosen for each room, keyed like `fixtureTopologies`.
+    var roomMusicPresets: [String: MusicModePreset] = [:]
+    /// Unapplied editor drafts. Work in progress on this device, so they are
+    /// saved locally and deliberately left out of exported configurations.
+    var goveeSegmentDrafts: [String: GoveeSegmentState] = [:]
+    var lifxMatrixDrafts: [String: LIFXMatrixState] = [:]
     var musicModeConfiguration = MusicModeConfiguration.configuration(for: .soundcheck)
     var fixtureTopologies: [String: FixtureTopology] = [:]
     /// The per-panel design LumenDesk last applied to each Shapes wall,
@@ -62,6 +73,11 @@ struct PersistedApplicationState: Codable, Equatable {
         case sceneDrafts
         case goveeSegmentStates
         case goveeSegmentPresets
+        case knownFixtures
+        case recentlyDeleted
+        case roomMusicPresets
+        case goveeSegmentDrafts
+        case lifxMatrixDrafts
         case musicModeConfiguration
         case fixtureTopologies
         case nanoleafDesigns
@@ -93,6 +109,11 @@ struct PersistedApplicationState: Codable, Equatable {
         sceneDrafts = (try? container.decode([UUID: LightingScene].self, forKey: .sceneDrafts)) ?? [:]
         goveeSegmentStates = (try? container.decode([String: GoveeSegmentState].self, forKey: .goveeSegmentStates)) ?? [:]
         goveeSegmentPresets = (try? container.decode([GoveeSegmentPreset].self, forKey: .goveeSegmentPresets)) ?? []
+        knownFixtures = (try? container.decode(LossyDictionary<KnownFixture>.self, forKey: .knownFixtures))?.values ?? [:]
+        recentlyDeleted = (try? container.decode(LossyArray<DeletedItem>.self, forKey: .recentlyDeleted))?.values ?? []
+        roomMusicPresets = (try? container.decode(LossyDictionary<MusicModePreset>.self, forKey: .roomMusicPresets))?.values ?? [:]
+        goveeSegmentDrafts = (try? container.decode(LossyDictionary<GoveeSegmentState>.self, forKey: .goveeSegmentDrafts))?.values ?? [:]
+        lifxMatrixDrafts = (try? container.decode(LossyDictionary<LIFXMatrixState>.self, forKey: .lifxMatrixDrafts))?.values ?? [:]
         musicModeConfiguration = ((try? container.decode(MusicModeConfiguration.self, forKey: .musicModeConfiguration))
             ?? .configuration(for: .soundcheck)).normalized()
         fixtureTopologies = (try? container.decode([String: FixtureTopology].self, forKey: .fixtureTopologies)) ?? [:]
@@ -102,6 +123,13 @@ struct PersistedApplicationState: Codable, Equatable {
         nanoleafSavedDesigns = (try? container.decode(LossyArray<NanoleafSavedDesign>.self, forKey: .nanoleafSavedDesigns))?.values ?? []
         nanoleafPanelGroups = (try? container.decode(LossyDictionary<[NanoleafPanelGroup]>.self, forKey: .nanoleafPanelGroups))?.values ?? [:]
         nanoleafArrangements = (try? container.decode(LossyDictionary<NanoleafArrangement>.self, forKey: .nanoleafArrangements))?.values ?? [:]
+    }
+}
+
+extension PersistedApplicationState {
+    mutating func rememberDeleted(_ item: DeletedItem) {
+        recentlyDeleted.insert(item, at: 0)
+        recentlyDeleted = Array(recentlyDeleted.prefix(DeletedItem.limit))
     }
 }
 
@@ -152,6 +180,9 @@ final class PersistenceStore: ApplicationPersistence {
         var nanoleafSavedDesigns: [NanoleafSavedDesign]?
         var nanoleafPanelGroups: [String: [NanoleafPanelGroup]]?
         var nanoleafArrangements: [String: NanoleafArrangement]?
+        /// Names for saved lights this device has not met yet.
+        var knownFixtures: [String: KnownFixture]?
+        var roomMusicPresets: [String: MusicModePreset]?
 
         init(
             schemaVersion: Int = PersistedApplicationState.currentSchemaVersion,
@@ -175,7 +206,9 @@ final class PersistenceStore: ApplicationPersistence {
             nanoleafDesigns: [String: NanoleafPanelDesign]? = nil,
             nanoleafSavedDesigns: [NanoleafSavedDesign]? = nil,
             nanoleafPanelGroups: [String: [NanoleafPanelGroup]]? = nil,
-            nanoleafArrangements: [String: NanoleafArrangement]? = nil
+            nanoleafArrangements: [String: NanoleafArrangement]? = nil,
+            knownFixtures: [String: KnownFixture]? = nil,
+            roomMusicPresets: [String: MusicModePreset]? = nil
         ) {
             self.schemaVersion = schemaVersion
             self.rooms = rooms
@@ -199,6 +232,8 @@ final class PersistenceStore: ApplicationPersistence {
             self.nanoleafSavedDesigns = nanoleafSavedDesigns
             self.nanoleafPanelGroups = nanoleafPanelGroups
             self.nanoleafArrangements = nanoleafArrangements
+            self.knownFixtures = knownFixtures
+            self.roomMusicPresets = roomMusicPresets
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -224,6 +259,8 @@ final class PersistenceStore: ApplicationPersistence {
             case nanoleafSavedDesigns
             case nanoleafPanelGroups
             case nanoleafArrangements
+            case knownFixtures
+            case roomMusicPresets
         }
 
         init(from decoder: Decoder) throws {
@@ -251,6 +288,8 @@ final class PersistenceStore: ApplicationPersistence {
             nanoleafSavedDesigns = (try? container.decodeIfPresent(LossyArray<NanoleafSavedDesign>.self, forKey: .nanoleafSavedDesigns))?.values
             nanoleafPanelGroups = (try? container.decodeIfPresent(LossyDictionary<[NanoleafPanelGroup]>.self, forKey: .nanoleafPanelGroups))?.values
             nanoleafArrangements = (try? container.decodeIfPresent(LossyDictionary<NanoleafArrangement>.self, forKey: .nanoleafArrangements))?.values
+            knownFixtures = (try? container.decodeIfPresent(LossyDictionary<KnownFixture>.self, forKey: .knownFixtures))?.values
+            roomMusicPresets = (try? container.decodeIfPresent(LossyDictionary<MusicModePreset>.self, forKey: .roomMusicPresets))?.values
         }
     }
 
@@ -444,7 +483,9 @@ final class PersistenceStore: ApplicationPersistence {
             nanoleafDesigns: state.nanoleafDesigns,
             nanoleafSavedDesigns: state.nanoleafSavedDesigns,
             nanoleafPanelGroups: state.nanoleafPanelGroups,
-            nanoleafArrangements: state.nanoleafArrangements
+            nanoleafArrangements: state.nanoleafArrangements,
+            knownFixtures: state.knownFixtures,
+            roomMusicPresets: state.roomMusicPresets
         )
         return try encoder.encode(archive)
     }
@@ -494,6 +535,10 @@ final class PersistenceStore: ApplicationPersistence {
             if let saved = archive.nanoleafSavedDesigns { next.nanoleafSavedDesigns = saved }
             if let groups = archive.nanoleafPanelGroups { next.nanoleafPanelGroups = groups }
             if let arrangements = archive.nanoleafArrangements { next.nanoleafArrangements = arrangements }
+            if let presets = archive.roomMusicPresets { next.roomMusicPresets = presets }
+            if let known = archive.knownFixtures {
+                next.knownFixtures.merge(known) { current, _ in current }
+            }
             next.favoriteOrder = reconciledFavoriteOrder(in: next)
             return migratedAndNormalized(next)
         }

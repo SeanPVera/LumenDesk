@@ -70,58 +70,64 @@ struct LooksLibraryView: View {
     @EnvironmentObject private var manager: LightManager
     @Environment(\.dismiss) private var dismiss
     let room: Room
+    /// Who applying something here changes.
+    var target: RoomTarget = .wholeRoom
     let compose: () -> Void
     /// Opens a saved Look in the composer.
     var edit: ((LightingScene) -> Void)? = nil
+    @State private var showingHistoryFor: LightingScene? = nil
 
-    private var ids: Set<String> { Set(room.lightIDs) }
+    private var lights: [LightDevice] { manager.devices(in: room) }
+    private var ids: Set<String> { target.deviceIDs(in: lights.map(\.id)) }
+    private var targetTitle: String {
+        target.title(names: Dictionary(lights.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first }),
+                     available: lights.map(\.id))
+    }
     private var roomLooks: [LightingScene] {
-        manager.scenes.filter { !Set($0.snapshots.keys).isDisjoint(with: ids) }
+        let members = Set(room.lightIDs)
+        return manager.scenes.filter { !Set($0.snapshots.keys).isDisjoint(with: members) }
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 220), spacing: PolarSpacing.md)]
+    private let columns = [GridItem(.adaptive(minimum: 200), spacing: PolarSpacing.md)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: PolarSpacing.sm) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Looks — \(room.name)")
-                        .font(.polarDisplay(24, weight: .bold))
-                    Text("Apply a Look to the room, or compose a new one.")
-                        .font(.polarUI(13))
-                        .foregroundStyle(Polar.meter)
-                }
-                Spacer()
-                Button(action: compose) {
-                    Label("Compose Look", systemImage: "paintpalette")
-                }
-                .buttonStyle(PolarButtonStyle(kind: .prominent))
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("Done") { dismiss() }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet))
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(PolarSpacing.lg)
-            .background(Polar.desk)
-            .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+            PolarSheetHeader(title: "Looks \u{2014} \(room.name)",
+                             detail: ids.isEmpty
+                                 ? "No lights are selected, so nothing here can be applied."
+                                 : "Applying here changes \(targetTitle).") { dismiss() }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PolarSpacing.lg) {
+                    Button(action: compose) {
+                        Label("Compose Look", systemImage: "paintpalette")
+                    }
+                    .buttonStyle(PolarButtonStyle(kind: .prominent))
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
                     if !roomLooks.isEmpty {
                         PolarSectionLabel("Library")
                         LazyVGrid(columns: columns, spacing: PolarSpacing.md) {
                             ForEach(roomLooks) { look in
+                                let reached = ids.intersection(look.snapshots.keys).count
                                 lookCard(name: look.name,
-                                         detail: "\(look.snapshots.keys.filter(ids.contains).count) lights in \(room.name)",
+                                         detail: reached == 0
+                                             ? "None of the selected lights"
+                                             : "Changes \(reached) light\(reached == 1 ? "" : "s") in \(room.name)",
                                          colors: colors(of: look)) {
                                     manager.applyLook(look, deviceIDs: ids)
                                 }
-                                .contextMenu {
-                                    if let edit {
-                                        Button("Edit in Composer\u{2026}") { edit(look) }
+                                .disabled(reached == 0)
+                                .contextMenu { lookActions(look) }
+                                .overlay(alignment: .topTrailing) {
+                                    Menu { lookActions(look) } label: {
+                                        Image(systemName: "ellipsis.circle.fill")
+                                            .font(.polarUI(17))
+                                            .foregroundStyle(Polar.chalk)
+                                            .lumenInteractiveTarget()
                                     }
-                                    Button("Duplicate Look") { manager.duplicateLook(look.id) }
-                                    Button("Delete Look", role: .destructive) { manager.deleteScene(look.id) }
+                                    .menuIndicator(.hidden)
+                                    .fixedSize()
+                                    .accessibilityLabel("Actions for \(look.name)")
                                 }
                             }
                         }
@@ -136,6 +142,7 @@ struct LooksLibraryView: View {
                                          symbol: template.symbol) {
                                     manager.applyTheme(theme, deviceIDs: ids, in: .room(room.id))
                                 }
+                                .disabled(ids.isEmpty)
                             }
                         }
                     }
@@ -146,10 +153,27 @@ struct LooksLibraryView: View {
         .background(Polar.stage)
         .foregroundStyle(Polar.chalk)
         .sheetFrame(minWidth: 640, idealWidth: 860, minHeight: 480, idealHeight: 620)
+        .sheet(item: $showingHistoryFor) { look in
+            LookHistoryView(lookID: look.id).environmentObject(manager)
+        }
+        .managedActionConfirmations(manager)
+    }
+
+    @ViewBuilder
+    private func lookActions(_ look: LightingScene) -> some View {
+        if let edit {
+            Button("Edit in Composer\u{2026}") { edit(look) }
+        }
+        Button("Duplicate Look") { manager.duplicateLook(look.id) }
+        if !manager.revisions(for: look.id).isEmpty {
+            Button("Previous versions\u{2026}") { showingHistoryFor = look }
+        }
+        Button("Delete Look", role: .destructive) { manager.deleteScene(look.id) }
     }
 
     private func colors(of look: LightingScene) -> [Color] {
-        let lit = look.snapshots.filter { ids.contains($0.key) && $0.value.isOn }.values
+        let members = Set(room.lightIDs)
+        let lit = look.snapshots.filter { members.contains($0.key) && $0.value.isOn }.values
         let sorted = lit.sorted { $0.hue < $1.hue }.prefix(4)
         let mapped = sorted.map { Color(hue: $0.hue, saturation: $0.saturation, brightness: 1) }
         return mapped.isEmpty ? [Polar.raised] : Array(mapped)
@@ -172,7 +196,7 @@ struct LooksLibraryView: View {
                     }
                     if let symbol {
                         Image(systemName: symbol)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.polarUI(18, weight: .semibold))
                             .foregroundStyle(Color.white.opacity(0.85))
                     }
                 }
@@ -199,82 +223,49 @@ struct LooksLibraryView: View {
     }
 }
 
-// MARK: - Needs attention
+// MARK: - Previous versions of a Look
 
-/// Fixtures in a room that are not Confirmed, with the action that fixes
-/// each one. Shown on the Room Stage above the field.
-struct NeedsAttentionStrip: View {
+/// Every version of a Look saved over, newest first, and the way back to one.
+struct LookHistoryView: View {
     @EnvironmentObject private var manager: LightManager
-    let lights: [LightDevice]
-    let openSetup: () -> Void
-
-    private var troubled: [LightDevice] {
-        lights.filter { $0.isStale || manager.commandState(for: $0.id).phase == .failed || $0.needsNanoleafPairing }
-    }
+    @Environment(\.dismiss) private var dismiss
+    let lookID: UUID
 
     var body: some View {
-        if !troubled.isEmpty {
-            HStack(spacing: PolarSpacing.sm) {
-                Image(systemName: RoomCanvasStatus.needsAttention.symbol)
-                    .foregroundStyle(Polar.attention)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Needs attention")
-                        .font(.polarUI(13, weight: .semibold))
-                    Text(troubled.map(\.label).joined(separator: ", "))
-                        .font(.polarUI(12))
-                        .foregroundStyle(Polar.meter)
-                        .lineLimit(1)
+        let look = manager.scenes.first { $0.id == lookID }
+        let revisions = manager.revisions(for: lookID)
+        VStack(spacing: 0) {
+            PolarSheetHeader(title: "Previous versions",
+                             detail: look.map { "Of \u{201C}\($0.name)\u{201D}. Going back to one changes the saved Look, not your lights." }) { dismiss() }
+            ScrollView {
+                VStack(spacing: 10) {
+                    if revisions.isEmpty {
+                        Text("No earlier versions.").font(.polarUI(13)).foregroundStyle(Polar.meter)
+                    }
+                    ForEach(revisions) { revision in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(revision.name).font(.polarUI(14, weight: .semibold))
+                                Text("\(revision.savedAt.formatted(date: .abbreviated, time: .shortened)) \u{00B7} \(revision.snapshots.count) light\(revision.snapshots.count == 1 ? "" : "s")")
+                                    .font(.polarUI(12))
+                                    .foregroundStyle(Polar.meter)
+                            }
+                            Spacer(minLength: 8)
+                            Button("Use this version") {
+                                if manager.restoreSceneRevision(revision) { dismiss() }
+                            }
+                            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+                            .accessibilityLabel("Use the version from \(revision.savedAt.formatted(date: .abbreviated, time: .shortened))")
+                        }
+                        .polarPanel(fill: Polar.desk, radius: Polar.radiusCard, padding: 12)
+                    }
                 }
-                Spacer()
-                if troubled.contains(where: { $0.needsNanoleafPairing }) {
-                    Button("Pair again", action: openSetup)
-                        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                }
-                Button("Retry") { troubled.forEach { manager.retry($0) } }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                Button("Rescan") { manager.scan() }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                    .disabled(manager.isScanning)
+                .padding(PolarSpacing.md)
             }
-            .padding(.horizontal, PolarSpacing.md)
-            .padding(.vertical, PolarSpacing.sm)
-            .background(Polar.attention.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Polar.attention.opacity(0.45), lineWidth: 1))
-            .accessibilityElement(children: .contain)
         }
-    }
-}
-
-// MARK: - Offline
-
-/// Shown over the Room Stage when every light in the room has stopped
-/// answering: the stage keeps the last known layout and Looks stay editable.
-struct OfflineBanner: View {
-    @EnvironmentObject private var manager: LightManager
-    let roomName: String
-
-    var body: some View {
-        HStack(spacing: PolarSpacing.sm) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Polar.pending)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Offline · local network unreachable")
-                    .font(.polarUI(13, weight: .semibold))
-                Text("Showing the last known layout for \(roomName). Looks stay editable; applying waits until lights are Confirmed again.")
-                    .font(.polarUI(12))
-                    .foregroundStyle(Polar.meter)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Button("Retry connection") { manager.scan() }
-                .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
-                .disabled(manager.isScanning)
-        }
-        .padding(PolarSpacing.md)
-        .background(Polar.desk, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .stroke(Polar.pending.opacity(0.6), lineWidth: 1))
+        .background(Polar.stage)
+        .foregroundStyle(Polar.chalk)
+        .sheetFrame(minWidth: 420, idealWidth: 480, minHeight: 320, idealHeight: 460)
+        .managedActionConfirmations(manager)
     }
 }

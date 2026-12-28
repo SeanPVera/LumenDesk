@@ -46,6 +46,7 @@ extension LightManager {
         next.productID = device.productID ?? state.productID
         next.isActive = true
         lifxMatrixStates[device.id] = next
+        requestedMatrixLayouts[device.id] = next
         if turnOn, !device.isOn {
             device.isOn = true
             sendPower(device, on: true)
@@ -71,7 +72,22 @@ extension LightManager {
         }
     }
 
+    /// Keeps an unapplied Luna draft, or drops it when it matches the lamp.
+    func storeLIFXMatrixDraft(_ state: LIFXMatrixState?, for device: LightDevice) {
+        let next = state?.colors == lifxMatrixStates[device.id]?.colors ? nil : state
+        guard lifxMatrixDrafts[device.id] != next else { return }
+        lifxMatrixDrafts[device.id] = next
+        scheduleDeferredPersistence()
+    }
+
+    func applyLIFXMatrixDraft(_ state: LIFXMatrixState, to device: LightDevice) {
+        applyLIFXMatrix(device, state: state)
+        lifxMatrixDrafts[device.id] = nil
+        persistApplicationState()
+    }
+
     func markLIFXMatrixInactive(_ device: LightDevice) {
+        requestedMatrixLayouts[device.id] = nil
         guard lifxMatrixStates[device.id]?.isActive == true else { return }
         lifxMatrixStates[device.id]?.isActive = false
     }
@@ -125,6 +141,8 @@ extension LightManager {
     func previewSegments(_ device: LightDevice, state: GoveeSegmentState, realtime: Bool = false) {
         guard device.brand == .govee, demoWorkspaceController.allowsLiveNetworking else { return }
         if !realtime, segmentStudioProfile(for: device)?.usesUplighterSections == true { return }
+        // A draft must not light up a light the user switched off.
+        if !realtime, !device.isOn { return }
         segmentPreviewIDs.insert(device.id)
         if !razerActiveIDs.contains(device.id) {
             razerActiveIDs.insert(device.id)
@@ -140,9 +158,12 @@ extension LightManager {
     /// persistence. One it is not holding this run drops the overlay too, so
     /// the light goes back to whatever it showed before the preview.
     func endSegmentPreview(_ device: LightDevice) {
-        guard demoWorkspaceController.allowsLiveNetworking else { return }
-        segmentPreviewIDs.remove(device.id)
-        guard razerActiveIDs.contains(device.id) else { return }
+        guard demoWorkspaceController.allowsLiveNetworking,
+              // Only a preview still on the light is ended. Without this, just
+              // closing the studio re-sent the held layout, and could take an
+              // overlay down that something newer had put up.
+              segmentPreviewIDs.remove(device.id) != nil,
+              razerActiveIDs.contains(device.id) else { return }
         if segmentStudioProfile(for: device)?.appliesViaStream == true,
            streamHoldIDs.contains(device.id),
            let held = activeSegmentState(for: device.id) {
@@ -200,6 +221,9 @@ extension LightManager {
                                   forceModeEnable: Bool = false) {
         guard demoWorkspaceController.allowsLiveNetworking else { return }
         streamHoldIDs.insert(device.id)
+        // Recalling a Look that has this light off still hands its layout
+        // over, but a frame must not light it. Power-on puts the layout up.
+        guard device.isOn else { return }
         let shouldEnableMode = forceModeEnable || !razerActiveIDs.contains(device.id)
         razerActiveIDs.insert(device.id)
         if shouldEnableMode {
@@ -238,27 +262,48 @@ extension LightManager {
         persistApplicationState()
     }
 
-    /// Saves the studio's draft without commanding the light, so a half
-    /// finished paint job survives closing the sheet. The layout only keeps
-    /// its "showing on the light" status while it still matches what was
-    /// applied — an edited-but-unapplied draft must not masquerade as live
-    /// state to scenes and undo.
-    func storeSegmentState(_ state: GoveeSegmentState, for device: LightDevice) {
-        let profile = segmentStudioProfile(for: device)
-        let state = profile?.enforcingZoneLimit(state) ?? state
-        let previous = goveeSegmentStates[device.id]
-        let changedFromAppliedState = previous?.isActive == true
-            && (previous?.colors != state.colors || previous?.gradient != state.gradient)
-        if profile?.appliesViaStream == true,
-           changedFromAppliedState {
-            return
-        }
-        var stored = state
-        stored.isActive = previous?.isActive == true
-            && previous?.colors == state.colors
-            && previous?.gradient == state.gradient
-        goveeSegmentStates[device.id] = stored
+    // MARK: Unapplied drafts
+
+    /// The studio's unapplied draft for this light, if it left one.
+    func segmentDraft(for device: LightDevice) -> GoveeSegmentState? {
+        guard let draft = goveeSegmentDrafts[device.id] else { return nil }
+        return (segmentStudioProfile(for: device) ?? .generic).normalizedEditorState(draft)
+    }
+
+    /// Keeps the studio's draft without commanding the light, so a half
+    /// finished paint job survives leaving the page. The layout the light was
+    /// last given is left alone: it is still what the light shows, and what
+    /// scenes, undo and "Put it back" must return to. A draft that matches it
+    /// again is no draft at all.
+    func storeSegmentDraft(_ state: GoveeSegmentState, for device: LightDevice) {
+        let profile = segmentStudioProfile(for: device) ?? .generic
+        let draft = profile.enforcingZoneLimit(state)
+        let saved = segmentState(for: device)
+        let next = draft.paintsSameLayout(as: saved) ? nil : draft
+        guard goveeSegmentDrafts[device.id] != next else { return }
+        goveeSegmentDrafts[device.id] = next
+        scheduleDeferredPersistence()
+    }
+
+    func discardSegmentDraft(for device: LightDevice) {
+        guard goveeSegmentDrafts.removeValue(forKey: device.id) != nil else { return }
         persistApplicationState()
+    }
+
+    /// Segment Studio's Apply, and the only way a draft reaches the light.
+    func applySegmentDraft(_ state: GoveeSegmentState, to device: LightDevice) {
+        applySegments(device, state: state)
+        discardSegmentDraft(for: device)
+    }
+
+    /// What leaving Segment Studio does, whether by Back, Next, a swipe or a
+    /// closed window: the draft is kept, and a preview this studio started is
+    /// taken down. With Preview off nothing is sent. A show or a newer
+    /// command that owns the light by now is not disturbed.
+    func closeSegmentStudio(for device: LightDevice, draft: GoveeSegmentState) {
+        storeSegmentDraft(draft, for: device)
+        guard animatingEffect(for: device.id) == nil else { return }
+        endSegmentPreview(device)
     }
 
     /// Applies a layout durably. Strip-family firmware stores the layout via
@@ -280,6 +325,8 @@ extension LightManager {
         var next = profile?.enforcingZoneLimit(state) ?? state
         next.isActive = true
         goveeSegmentStates[device.id] = next
+        // The applied layout owns the light now, not a preview under it.
+        segmentPreviewIDs.remove(device.id)
         persistApplicationState()
         device.color = next.blendedColor
         // An all-dark layout is the user asking for nothing to be lit, so it

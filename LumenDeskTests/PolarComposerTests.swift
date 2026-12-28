@@ -55,10 +55,10 @@ final class PolarComposerTests: XCTestCase {
         let lights = ["a", "b", "c"].map {
             LightDevice(id: $0, brand: .lifx, backendID: $0, name: $0, address: "0.0.0.0")
         }
-        let rows = LookDraftBuilder.rows(palette: [0x111111, 0x222222], level: 0.7, lights: lights, selection: ["b"])
+        let rows = LookDraftBuilder.rows(palette: [0x111111, 0x222222], level: 0.7, lights: lights, included: ["b"])
         XCTAssertEqual(rows.map(\.included), [false, true, false])
         XCTAssertEqual(rows.map(\.rgb), [0x111111, 0x222222, 0x111111])
-        let repainted = LookDraftBuilder.repaint(rows, palette: [0xABCDEF])
+        let repainted = LookDraftBuilder.repaint(rows, palette: [0xABCDEF], in: ["a", "b", "c"])
         XCTAssertEqual(repainted[1].rgb, 0xABCDEF)
         XCTAssertEqual(repainted[0].rgb, 0x111111, "Excluded rows keep their colour")
     }
@@ -80,7 +80,7 @@ final class PolarComposerTests: XCTestCase {
 
     func testAddLightsHasThreeSteps() {
         XCTAssertEqual(AddLightsStep.allCases.count, 3)
-        XCTAssertEqual(AddLightsStep.discover.caption, "Step 1 of 3 \u{00B7} Scan LAN")
+        XCTAssertEqual(AddLightsStep.discover.caption, "Step 1 of 3 \u{00B7} Find lights")
     }
 
     @MainActor
@@ -144,17 +144,21 @@ final class PolarComposerTests: XCTestCase {
         XCTAssertEqual(snap?.isOn, true)
     }
 
-    func testColourEditReplacesTheSpatialPayload() {
+    func testColourEditReplacesTheSpatialPayloadOnlyOnceAgreedTo() {
         var segments = GoveeSegmentState(colors: [GoveeSegmentColor(hex: 0xFF0000)])
         segments.isActive = true
         let original = LightingScene(name: "Evening", snapshots: [
             "strip": DeviceSnapshot(isOn: true, brightness: 0.4, hue: 0, saturation: 1, segments: segments)
         ])
-        let opening = [LookDraftRow(id: "strip", included: true, rgb: 0xFF0000, level: 0.4)]
+        let opening = [LookDraftRow(id: "strip", included: true, rgb: 0xFF0000, level: 0.4, hasLayout: true)]
         var edited = opening
         edited[0].rgb = 0x00FF00
+        XCTAssertEqual(LookDraftBuilder.snapshots(edited, kelvins: [:], original: original, originalRows: opening)["strip"]?.segments,
+                       segments, "A colour alone never flattens a saved layout")
+
+        edited[0].replacesLayout = true
         let snap = LookDraftBuilder.snapshots(edited, kelvins: [:], original: original, originalRows: opening)["strip"]
-        XCTAssertNil(snap?.segments, "A new colour is a solid colour by design")
+        XCTAssertNil(snap?.segments, "Once the person agrees, a new colour is a solid colour")
         XCTAssertEqual(snap?.hue ?? 0, 1.0 / 3.0, accuracy: 0.01)
     }
 
@@ -171,35 +175,40 @@ final class PolarComposerTests: XCTestCase {
         ]
         var edited = opening
         edited[1].included = false
-        let snaps = LookDraftBuilder.snapshots(edited, kelvins: [:], original: original, originalRows: opening)
+        let snaps = LookDraftBuilder.savedSnapshots(edited, scope: .allRooms, roomLightIDs: ["here", "dropped"],
+                                                    kelvins: [:], original: original, originalRows: opening)
         XCTAssertEqual(snaps["undiscovered"], away, "A fixture with no row keeps its saved snapshot")
         XCTAssertNil(snaps["dropped"], "Unchecking a row removes it from the Look")
         XCTAssertNotNil(snaps["here"])
+        // What is saved and what a preview may send are different questions.
+        XCTAssertNil(LookDraftBuilder.snapshots(edited, kelvins: [:], original: original, originalRows: opening)["undiscovered"],
+                     "A light that isn't shown is never previewed")
     }
 
-    func testScopeOnlyFiltersRowsAndHiddenRowsStillSave() {
+    func testThisRoomScopeStopsOutputAndNotOnlyTheList() {
         let rows = [
             LookDraftRow(id: "desk", included: true, rgb: 0xFF0000, level: 0.5),
             LookDraftRow(id: "hall", included: true, rgb: 0x00FF00, level: 0.5),
             LookDraftRow(id: "porch", included: false, rgb: 0x0000FF, level: 0.5)
         ]
         let room: Set<String> = ["desk"]
-        XCTAssertEqual(rows.filter { LookDraftBuilder.isVisible($0, allRooms: false, roomLightIDs: room) }.map(\.id), ["desk"])
-        XCTAssertEqual(rows.filter { LookDraftBuilder.isVisible($0, allRooms: true, roomLightIDs: room) }.count, 3)
-        XCTAssertEqual(LookDraftBuilder.hiddenIncludedCount(rows, allRooms: false, roomLightIDs: room), 1)
-        XCTAssertEqual(LookDraftBuilder.hiddenIncludedCount(rows, allRooms: true, roomLightIDs: room), 0)
-        // This room hides "hall" but saving keeps it in the Look.
-        XCTAssertEqual(Set(LookDraftBuilder.snapshots(rows, kelvins: [:]).keys), ["desk", "hall"])
+        XCTAssertEqual(LookDraftBuilder.activeRows(rows, scope: .thisRoom, roomLightIDs: room).map(\.id), ["desk"])
+        XCTAssertEqual(LookDraftBuilder.activeRows(rows, scope: .allRooms, roomLightIDs: room).map(\.id), ["desk", "hall"])
+        XCTAssertEqual(LookDraftBuilder.outOfScopeRows(rows, scope: .thisRoom, roomLightIDs: room).map(\.id), ["hall"])
+        XCTAssertTrue(LookDraftBuilder.outOfScopeRows(rows, scope: .allRooms, roomLightIDs: room).isEmpty)
+        XCTAssertEqual(Set(LookDraftBuilder.savedSnapshots(rows, scope: .thisRoom, roomLightIDs: room, kelvins: [:]).keys),
+                       ["desk"], "A light left out of the scope is not saved into a new Look either")
     }
 
     func testNewLookOnlyIncludesTheOpenRoom() {
         let lights = ["desk", "lamp", "hall"].map {
             LightDevice(id: $0, brand: .lifx, backendID: $0, name: $0, address: "0.0.0.0")
         }
-        let seeded = LookDraftBuilder.rows(palette: [0x111111], level: 0.6, lights: lights, selection: [])
-        let limited = LookDraftBuilder.limitIncluded(seeded, to: ["desk", "lamp"])
-        XCTAssertEqual(limited.map(\.included), [true, true, false])
-        XCTAssertEqual(limited.map(\.id), ["desk", "lamp", "hall"], "Other rooms keep a row, excluded")
+        let draft = LookComposition(palette: ComposerPalette.choices.first, lights: lights,
+                                    roomLightIDs: ["desk", "lamp"], included: ["desk", "lamp", "hall"])
+        XCTAssertEqual(draft.rows.map(\.included), [true, true, false])
+        XCTAssertEqual(draft.rows.map(\.id), ["desk", "lamp", "hall"], "Other rooms keep a row, excluded")
+        XCTAssertEqual(draft.listedRows.map(\.id), ["desk", "lamp"])
     }
 
     func testSidebarLookPicksTheOpenRoomOrTheRoomHoldingMostOfIt() {

@@ -107,6 +107,8 @@ final class NanoleafClient: NSObject {
     /// Same failures as `onFailure`, with the request that failed.
     var onOperationFailure: ((String, NanoleafOperation, NanoleafError) -> Void)?
     var onDiscoveryError: ((String) -> Void)?
+    /// The system refused discovery because Local Network is off for the app.
+    var onDiscoveryDenied: (() -> Void)?
     /// A write the controller answered with success. For orientation this
     /// is what makes the reading that follows authoritative.
     var onWriteAccepted: ((String, NanoleafOperation) -> Void)?
@@ -137,6 +139,8 @@ final class NanoleafClient: NSObject {
     private var eventTasks: [String: Task<Void, Never>] = [:]
     private var generation = 0
     private var paused = false
+    /// Off for automated runs, which must not search the network.
+    private let browsesNetwork: Bool
     private var pairingInProgress = false
     private let debugLog: DebugLog
     /// The decode diagnostic last logged per controller host, so one that
@@ -196,12 +200,14 @@ final class NanoleafClient: NSObject {
     init(credentials: NanoleafCredentialStoring = NanoleafCredentialStore(),
          session: URLSession? = nil,
          listensForEvents: Bool = true,
+         browsesNetwork: Bool = true,
          datagrams: NanoleafDatagramSending = NanoleafUDPSender(),
          resolver: NanoleafHostResolving = NanoleafSystemResolver(),
          streamPort: UInt16 = NanoleafStreamPacket.defaultPort,
          debugLog: DebugLog = .shared,
          uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.credentials = credentials
+        self.browsesNetwork = browsesNetwork
         self.debugLog = debugLog
         self.datagrams = datagrams
         self.resolver = resolver
@@ -244,6 +250,7 @@ final class NanoleafClient: NSObject {
         services.removeAll()
         candidates.removeAll()
         publishCandidates()
+        guard browsesNetwork else { return }
         for type in [NanoleafProtocol.serviceType, NanoleafProtocol.legacyServiceType] {
             let browser = NetServiceBrowser()
             browser.delegate = self
@@ -924,8 +931,13 @@ extension NanoleafClient: @preconcurrency NetServiceBrowserDelegate, @preconcurr
         didResolveCandidate(NanoleafCandidate(id: id, name: sender.name, endpoint: endpoint, model: model))
     }
 
+    /// `kDNSServiceErr_PolicyDenied`, which mDNS returns when Local Network
+    /// privacy blocks a search. Any other code is some other fault.
+    nonisolated static func isPolicyDenial(_ code: Int?) -> Bool { code == -65_570 }
+
     func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
         guard !paused, browsers.contains(where: { $0 === browser }) else { return }
+        if Self.isPolicyDenial(errorDict[NetService.errorCode]?.intValue) { onDiscoveryDenied?() }
         onDiscoveryError?("Nanoleaf discovery could not start. Allow Local Network access, or pair using the controller’s IP address.")
     }
 

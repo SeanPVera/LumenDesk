@@ -28,8 +28,6 @@ final class LightDevice: ObservableObject, Identifiable {
     @Published var nanoleafEffects: [String] = []
     @Published var needsNanoleafPairing = false
 
-    var kelvinRange: ClosedRange<Double> { brand == .nanoleaf ? 1200...6500 : 2500...9000 }
-
     var lastSeen: Date
     @Published var isStale: Bool = false
 

@@ -63,17 +63,29 @@ extension LightManager {
         refreshMusicSessions()
     }
 
+    /// Hands every running show its room's current configuration. Rooms with
+    /// a response of their own keep it; only the shared timing and safety
+    /// settings reach them all.
     func refreshMusicSessions() {
-        for scope in musicModeController.activeScopeIDs {
-            effectRuns[scope]?.restorePreviousState = musicModeConfiguration.restorePreviousState
-            musicModeController.update(
-                scope: scope,
-                configuration: musicModeConfiguration,
-                topology: fixtureTopology(for: scope),
-                fixtures: musicFixtureDescriptors(in: scope),
-                reducedMotion: effectRuns[scope]?.reducedMotion ?? reducesMotion
-            )
+        for scope in musicModeController.activeScopeIDs { refreshMusicSession(scope) }
+    }
+
+    func refreshMusicSession(_ scope: LightScope) {
+        guard musicModeController.activeScopeIDs.contains(scope) else { return }
+        let configuration = musicConfiguration(for: scope)
+        effectRuns[scope]?.restorePreviousState = configuration.restorePreviousState
+        if let show = effectRuns[scope]?.liveShow {
+            effectRuns[scope]?.liveShow = LiveShow(
+                scope: scope, configuration: configuration.normalized(reducedMotion: reducesMotion || show.reducedMotion),
+                capture: show.capture, reducedMotion: show.reducedMotion)
         }
+        musicModeController.update(
+            scope: scope,
+            configuration: configuration,
+            topology: fixtureTopology(for: scope),
+            fixtures: musicFixtureDescriptors(in: scope),
+            reducedMotion: effectRuns[scope]?.reducedMotion ?? reducesMotion
+        )
     }
 
     func applyMusicModePreset(_ preset: MusicModePreset) {
@@ -121,7 +133,7 @@ extension LightManager {
         if musicModeController.activeScopeIDs.contains(scope) {
             musicModeController.update(
                 scope: scope,
-                configuration: musicModeConfiguration,
+                configuration: musicConfiguration(for: scope),
                 topology: normalized,
                 fixtures: musicFixtureDescriptors(in: scope),
                 reducedMotion: effectRuns[scope]?.reducedMotion ?? false
@@ -328,21 +340,32 @@ extension LightManager {
         deferredPersistenceTask?.cancel()
         deferredPersistenceTask = nil
         guard demoWorkspaceController.allowsLivePersistence else { return }
+        // Still not surfaced as an alert: a full disk would raise one per
+        // change. Changes a person would miss go through `commitDurably`,
+        // which reports the failure and keeps their work.
+        try? writeState(persistedApplicationState())
+    }
+
+    /// Writes `state` and keeps the debug log's account of save failures.
+    func writeState(_ state: PersistedApplicationState) throws {
         do {
-            try persistenceStore.save(persistedApplicationState())
+            do {
+                try persistenceStore.save(state)
+            } catch SQLiteStateDatabase.DatabaseError.backupNotRefreshed(let detail) {
+                trace(.warning, .storage, "Saved, but the backup copy could not be refreshed: \(detail)")
+            }
             if let streak = persistenceFailureStreak {
                 persistenceFailureStreak = nil
                 trace(.info, .storage,
                       "Saving works again after \(streak.attempts) failed attempt\(streak.attempts == 1 ? "" : "s")")
             }
         } catch {
-            // Still not surfaced as an alert: a full disk would raise one per
-            // change. The log keeps the cause, once; repeats are counted.
+            // The log keeps the cause, once; repeats are counted.
             let message = "Could not save rooms, Looks and settings: \(error.localizedDescription)"
             guard var streak = persistenceFailureStreak else {
                 persistenceFailureStreak = PersistenceFailureStreak(message: message)
                 trace(.error, .storage, message)
-                return
+                throw error
             }
             streak.attempts += 1
             if streak.message == message {
@@ -357,6 +380,7 @@ extension LightManager {
                 streak.repeats = 0
             }
             persistenceFailureStreak = streak
+            throw error
         }
     }
 
@@ -377,6 +401,9 @@ extension LightManager {
         state.favoriteIDs = favoriteIDs
         state.scenes = scenes
         state.customNames = customNames
+        state.knownFixtures = rememberedFixtures()
+        state.recentlyDeleted = recentlyDeleted
+        state.roomMusicPresets = roomMusicPresets
         state.collapsedRooms = collapsedRooms
         state.solarPreferences = .init(
             sunriseHour: sunriseHour,
@@ -396,6 +423,8 @@ extension LightManager {
         state.sceneDrafts = sceneDrafts
         state.goveeSegmentStates = goveeSegmentStates
         state.goveeSegmentPresets = goveeSegmentPresets
+        state.goveeSegmentDrafts = goveeSegmentDrafts
+        state.lifxMatrixDrafts = lifxMatrixDrafts
         state.musicModeConfiguration = musicModeConfiguration
         state.fixtureTopologies = fixtureTopologies
         let shapesState = shapes.snapshot()
@@ -411,6 +440,9 @@ extension LightManager {
         favoriteIDs = state.favoriteIDs
         scenes = state.scenes
         customNames = state.customNames
+        knownFixtures = state.knownFixtures
+        recentlyDeleted = state.recentlyDeleted
+        roomMusicPresets = state.roomMusicPresets
         collapsedRooms = state.collapsedRooms
         sunriseHour = state.solarPreferences.sunriseHour
         sunriseMinute = state.solarPreferences.sunriseMinute
@@ -428,6 +460,8 @@ extension LightManager {
         sceneDrafts = state.sceneDrafts
         goveeSegmentStates = state.goveeSegmentStates
         goveeSegmentPresets = state.goveeSegmentPresets
+        goveeSegmentDrafts = state.goveeSegmentDrafts
+        lifxMatrixDrafts = state.lifxMatrixDrafts
         musicModeConfiguration = state.musicModeConfiguration
         fixtureTopologies = state.fixtureTopologies
         shapes.importSnapshot(Self.shapesSnapshot(from: state))
@@ -466,6 +500,7 @@ extension LightManager {
     /// Optimistically updates the UI while coalescing LAN traffic to one send per 120 ms.
     func previewBrightness(_ device: LightDevice, value: Double) {
         cancelIdentifications(deviceIDs: [device.id], restore: true)
+        supersedePreview(deviceIDs: [device.id])
         let value = boundedBrightness(value)
         device.brightness = value
         brightnessTasks[device.id]?.cancel()
@@ -493,8 +528,19 @@ extension LightManager {
 
     var pendingBrightnessDeviceIDsForTesting: Set<String> { Set(brightnessTasks.keys) }
 
+    /// A level the person has moved to that has not been sent yet.
+    func hasUnsentBrightness(_ deviceID: String) -> Bool { brightnessTasks[deviceID] != nil }
+
+    /// A light page's brightness fader while it moves: one Undo step for the
+    /// drag, like every other control.
+    func adjustBrightness(_ device: LightDevice, value: Double) {
+        recordChange([device])
+        previewBrightness(device, value: value)
+    }
+
     func commitBrightness(_ device: LightDevice, value: Double) {
         cancelIdentifications(deviceIDs: [device.id], restore: true)
+        supersedePreview(deviceIDs: [device.id])
         let value = boundedBrightness(value)
         cancelPendingBrightness(deviceIDs: [device.id])
         device.brightness = value
@@ -602,7 +648,9 @@ extension LightManager {
 
     var identifyingDeviceIDsForTesting: Set<String> { Set(identifications.keys) }
 
-    func retry(_ device: LightDevice) {
+    /// Asks the light whether it is there. It sends no change: a failed one
+    /// stays failed until `retryFailedChanges` sends it again.
+    func checkConnection(_ device: LightDevice) {
         commandCoordinator.recover(deviceID: device.id, timedOut: { [weak self, weak device] in
             guard let self, let device else { return }
             self.publishError("\(device.label) is still not answering. Rescan or check its power and network.")
@@ -610,7 +658,7 @@ extension LightManager {
             guard let self, let device else { return }
             self.refresh(device)
         }
-        logActivity(.recovery, title: "Retried unreachable light", detail: device.label)
+        logActivity(.recovery, title: "Checked connection", detail: device.label)
     }
 
     func diagnostics(for device: LightDevice) -> [ScanDiagnostic] {
@@ -627,57 +675,58 @@ extension LightManager {
             ScanDiagnostic(title: "Address", value: device.address, status: .neutral),
             ScanDiagnostic(title: "Last seen", value: device.lastSeen.formatted(date: .abbreviated, time: .standard), status: device.isStale ? .warning : .good),
             ScanDiagnostic(title: "Reachability", value: device.isStale ? "Not seen recently" : "Responding", status: device.isStale ? .warning : .good),
-            ScanDiagnostic(title: "Color temperature", value: device.brand == .nanoleaf ? "1,200–6,500 K" : "2,500–9,000 K", status: .neutral),
+            ScanDiagnostic(title: "Color temperature", value: LightTemperature.label(device.temperatureRange), status: .neutral),
             ScanDiagnostic(title: "LAN identifier", value: device.backendID, status: .neutral)
         ]
     }
 
-    var likelyLocalNetworkPermissionIssue: Bool {
-        lastScanDate != nil && scanResponseCount == 0 && devices.isEmpty
+    /// What the last search found, or why it found nothing.
+    var discoveryOutcome: DiscoveryOutcome {
+        if isDemoMode, !isScanning { return .found(responding: devices.filter { !$0.isStale }.count, known: devices.count) }
+        return DiscoveryOutcome.resolve(.init(
+            isScanning: isScanning,
+            scanPhase: scanPhase,
+            hasScanned: lastScanDate != nil,
+            respondingLights: devices.filter { !$0.isStale }.count,
+            knownLights: devices.count,
+            hasUnpairedController: !nanoleafCandidates.isEmpty,
+            permissionDenied: localNetworkDenied,
+            lifxReady: lifx != nil,
+            goveeReady: govee != nil,
+            interfaces: scanInterfaces,
+            probes: [lifxProbe, goveeProbe].compactMap { $0 }
+        ))
     }
 
-    /// Why the last scan came back empty, in the user's terms.
-    ///
-    /// "No devices found" has at least four unrelated causes and the app used
-    /// to name only one of them. The probe reports separate "we never got on
-    /// the network" from "we probed every host and nothing answered", which are
-    /// different problems with different fixes.
-    var discoveryFailureHint: String? {
-        guard !isDemoMode, !isScanning, lastScanDate != nil, devices.isEmpty else { return nil }
+    /// Looks for lights because someone asked to. The network clients start
+    /// here if they have not, so on a first run nothing reaches the network,
+    /// and no permission prompt appears, before this.
+    func findLights() {
+        if !isDemoMode {
+            defaults.set(true, forKey: AppPreferenceKey.hasSearchedForLights)
+            if !hasStarted { start(discover: false) }
+        }
+        scan()
+    }
 
-        if !nanoleafCandidates.isEmpty {
-            return "Nanoleaf controller found. Open Pair Nanoleaf in Devices to connect it."
-        }
-        if govee == nil && lifx == nil {
-            return "Neither protocol could open a socket. Another app may hold UDP 4002, or the app was denied network access."
-        }
-        if govee == nil {
-            return "Govee could not bind UDP 4002. Quit another local lighting app or a second copy of LumenDesk, then scan again."
-        }
-        if scanInterfaces.isEmpty {
-            return "No active IPv4 network interface. Join a Wi-Fi network or plug in Ethernet, then scan again."
-        }
+    /// Whether to look for lights without being asked: only for someone who
+    /// has asked before, or who already has rooms. Opening the Sample Room is
+    /// not asking.
+    var canSearchUnasked: Bool {
+        isDemoMode || defaults.bool(forKey: AppPreferenceKey.hasSearchedForLights) || !rooms.isEmpty
+    }
 
-        let reports = [lifxProbe, goveeProbe].compactMap { $0 }
-        if reports.isEmpty { return nil }
+    /// Picks up where the last run left off, if there is anything to pick up.
+    func resumeWorkspace() {
+        if canSearchUnasked { start(discover: true) }
+    }
 
-        // An empty address is not a fault. Sweeping a /24 that holds nine
-        // devices means ~245 of them answer "nothing here", which is the
-        // sweep working. Only a refusal — no permission, no route to the
-        // network, no buffers — says something is wrong with this machine.
-        let refusals = reports.reduce(0) { $0 + $1.datagramsFailed }
-        let reason = reports.compactMap(\.lastError).first
-
-        if reports.allSatisfy({ !$0.reachedNetwork }) {
-            if refusals > 0 {
-                return "No probe left this machine (\(reason ?? "every send was refused")). A VPN holding the default route, or a firewall filtering local traffic, is the usual cause."
-            }
-            return "Every address on \(scanInterfaces.joined(separator: ", ")) came back unreachable. Nothing is responding on this subnet — check that this machine is on the same network as the lights."
-        }
-        if refusals > 0 {
-            return "Probes went out on \(scanInterfaces.joined(separator: ", ")), but \(refusals) send\(refusals == 1 ? " was" : "s were") refused (\(reason ?? "unknown")). A VPN or firewall may be filtering local traffic."
-        }
-        return "Probes went out on \(scanInterfaces.joined(separator: ", ")) and nothing answered. Check that Local Network access is allowed, that the lights are powered on and on the same network and band (2.4 GHz for Govee), and that LAN control is enabled in the Govee Home app."
+    /// The app came back to the front. If the last search failed for a reason
+    /// the person may just have dealt with (the permission prompt, Settings,
+    /// Wi-Fi), look once more instead of leaving a stale answer up.
+    func retryDiscoveryAfterReturning() {
+        guard hasStarted, !isDemoMode, !isScanning, discoveryOutcome.isWorthRetryingOnReturn else { return }
+        scan()
     }
 
     var scanDiagnostics: [ScanDiagnostic] {
@@ -847,11 +896,12 @@ extension LightManager {
                                                 succeededIDs: result.succeeded, failedIDs: result.failed,
                                                 skippedOffIDs: result.skipped)
         if result.failed.isEmpty {
-            lastActionSummary = "Applied Look “\(scene.name)” to \(result.succeeded.count) fixture\(result.succeeded.count == 1 ? "" : "s")"
+            // Sent, not applied: each light says for itself whether it took.
+            lastActionSummary = "Sent Look “\(scene.name)” to \(result.succeeded.count) light\(result.succeeded.count == 1 ? "" : "s")"
         } else {
-            publishError("Applied “\(scene.name)” to \(result.succeeded.count) fixture\(result.succeeded.count == 1 ? "" : "s"); \(result.failed.count) need\(result.failed.count == 1 ? "s" : "") attention.")
+            publishError("Sent “\(scene.name)” to \(result.succeeded.count) light\(result.succeeded.count == 1 ? "" : "s"). \(result.failed.count) \(result.failed.count == 1 ? "isn’t" : "aren’t") answering; use Retry failed changes once \(result.failed.count == 1 ? "it is" : "they are") back.")
         }
-        logActivity(.scene, title: "Scene applied", detail: "\(scene.name): \(result.succeeded.count) succeeded, \(result.failed.count) need retry", isFailure: !result.failed.isEmpty)
+        logActivity(.scene, title: "Scene sent", detail: "\(scene.name): \(result.succeeded.count) sent, \(result.failed.count) not answering", isFailure: !result.failed.isEmpty)
     }
 
     func applySceneSnapshots(_ scene: LightingScene, to lights: [LightDevice], allowTurningOff: Bool)
@@ -928,8 +978,10 @@ extension LightManager {
         cancelIdentifications(restore: true)
         if rehearsalSceneID != nil { stopSceneRehearsal(restore: true) }
         let liveEffects = activeEffects
+        let shows = liveShows
         stopAllEffects(restore: true)
-        let liveWorkspace = captureWorkspaceState(activeEffects: liveEffects)
+        var liveWorkspace = captureWorkspaceState(activeEffects: liveEffects)
+        liveWorkspace.liveShows = shows
         guard let demoWorkspace = demoWorkspaceController.enter(liveWorkspace: liveWorkspace) else { return }
         cancelWorkspaceTasks()
         napTimer?.invalidate()
@@ -963,13 +1015,18 @@ extension LightManager {
         for (scope, effectID) in restoredWorkspace.activeEffects {
             if let effect = LightingCatalog.effects.first(where: { $0.id == effectID }) {
                 if effect.id == "music-pulse" {
-                    startMusicMode(configuration: musicModeConfiguration, scope: scope)
+                    // The same file or MIDI clock it was on. Without a record
+                    // of that, starting would mean guessing the microphone.
+                    if let show = restoredWorkspace.liveShows.first(where: { $0.scope == scope }) {
+                        resumeLiveShow(show)
+                    }
                 } else {
                     startEffect(effect, scope: scope)
                 }
             }
         }
-        nanoleaf.discover()
+        // Nothing searches the network until someone has asked for lights.
+        if hasStarted { nanoleaf.discover() }
         // Restarting a previously active effect must not manufacture a new
         // user-visible undo step merely because Demo Mode was exited.
         undoStack = restoredWorkspace.undoStack
@@ -1046,6 +1103,7 @@ extension LightManager {
             napPhase: napPhase,
             napSnapshotBrightness: napSnapshotBrightness,
             activeEffects: capturedActiveEffects ?? activeEffects,
+            liveShows: liveShows,
             activityEvents: activityEvents,
             lastSceneResult: lastSceneResult,
             favoriteOrder: favoriteOrder,
@@ -1057,12 +1115,18 @@ extension LightManager {
             lastActionSummary: lastActionSummary,
             rehearsalSnapshot: rehearsalSnapshot,
             rehearsalSceneID: rehearsalSceneID,
+            lookPreview: lookPreview,
             goveeSegmentStates: goveeSegmentStates,
             goveeSegmentPresets: goveeSegmentPresets,
+            goveeSegmentDrafts: goveeSegmentDrafts,
+            lifxMatrixDrafts: lifxMatrixDrafts,
             lifxMatrixStates: lifxMatrixStates,
             musicModeConfiguration: musicModeConfiguration,
             fixtureTopologies: fixtureTopologies,
             customNames: customNames,
+            knownFixtures: knownFixtures,
+            recentlyDeleted: recentlyDeleted,
+            roomMusicPresets: roomMusicPresets,
             favoriteRoomIDs: favoriteRoomIDs,
             favoriteSceneIDs: favoriteSceneIDs,
             customBrightnessPresets: customBrightnessPresets,
@@ -1117,12 +1181,19 @@ extension LightManager {
         lastActionSummary = workspace.lastActionSummary
         rehearsalSnapshot = workspace.rehearsalSnapshot
         rehearsalSceneID = workspace.rehearsalSceneID
+        lookPreview = workspace.lookPreview
+        previewIsNewestChange = false
         goveeSegmentStates = workspace.goveeSegmentStates
         goveeSegmentPresets = workspace.goveeSegmentPresets
+        goveeSegmentDrafts = workspace.goveeSegmentDrafts
+        lifxMatrixDrafts = workspace.lifxMatrixDrafts
         lifxMatrixStates = workspace.lifxMatrixStates
         musicModeConfiguration = workspace.musicModeConfiguration
         fixtureTopologies = workspace.fixtureTopologies
         customNames = workspace.customNames
+        knownFixtures = workspace.knownFixtures
+        recentlyDeleted = workspace.recentlyDeleted
+        roomMusicPresets = workspace.roomMusicPresets
         favoriteRoomIDs = workspace.favoriteRoomIDs
         favoriteSceneIDs = workspace.favoriteSceneIDs
         customBrightnessPresets = workspace.customBrightnessPresets
@@ -1140,6 +1211,7 @@ extension LightManager {
         // Shows were stopped before the swap, so no stream belongs to the
         // workspace arriving.
         shapesStreams = [:]
+        suspendedLiveShows = []
         shapes.restoreWorkspace(workspace.nanoleafShapes)
     }
 }

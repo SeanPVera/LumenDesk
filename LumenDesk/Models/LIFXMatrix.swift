@@ -137,6 +137,23 @@ struct LIFXMatrixState: Codable, Equatable {
         self.init(productID: productID, width: width, height: height, colors: colors, isActive: isActive)
     }
 
+    /// Whether a reading shows the zones this layout asked for, allowing for
+    /// the lamp's own rounding. Dark zones may report any hue.
+    func showsSameZones(as reading: LIFXMatrixState) -> Bool {
+        guard width == reading.width, height == reading.height else { return false }
+        return activeZoneIndices.allSatisfy { index in
+            guard colors.indices.contains(index), reading.colors.indices.contains(index) else { return false }
+            let a = colors[index], b = reading.colors[index]
+            func near(_ x: UInt16, _ y: UInt16) -> Bool { abs(Int(x) - Int(y)) <= 1_311 }
+            guard near(a.brightness, b.brightness) else { return false }
+            if a.brightness == 0 { return true }
+            guard near(a.saturation, b.saturation) else { return false }
+            if a.saturation < 1_311 { return true }
+            let turn = abs(Int(a.hue) - Int(b.hue))
+            return min(turn, 65_536 - turn) <= 1_311
+        }
+    }
+
     /// Luna reports a 5×6 matrix but has 26 physical zones; the four corner
     /// cells are outside its oval diffuser. Other matrix products expose every
     /// cell inside their reported dimensions.

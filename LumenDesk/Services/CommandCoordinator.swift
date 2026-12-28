@@ -5,7 +5,7 @@ enum DeviceCommandPhase: String, Codable {
 
     var title: String {
         switch self {
-        case .idle: return "Confirmed"
+        case .idle: return "Idle"
         case .queued: return "Queued"
         case .sending: return "Sending"
         case .applied: return "Applied"
@@ -15,7 +15,7 @@ enum DeviceCommandPhase: String, Codable {
 
     var symbol: String {
         switch self {
-        case .idle: return "checkmark.circle"
+        case .idle: return "circle"
         case .queued: return "clock"
         case .sending: return "arrow.up.circle"
         case .applied: return "checkmark.circle.fill"
@@ -25,6 +25,9 @@ enum DeviceCommandPhase: String, Codable {
 }
 
 enum CommandLifecyclePhase: Equatable {
+    /// Nothing has been sent and the light has not reported anything yet.
+    /// Not knowing is its own state: it must never read as confirmed.
+    case unobserved
     case queued
     case sending
     case applied
@@ -39,7 +42,7 @@ enum CommandLifecyclePhase: Equatable {
         case .queued: return .queued
         case .sending: return .sending
         case .applied: return .applied
-        case .confirmed, .cancelled, .sent: return .idle
+        case .unobserved, .confirmed, .cancelled, .sent: return .idle
         case .failed, .timedOut: return .failed
         }
     }
@@ -54,8 +57,8 @@ struct DeviceCommandState: Equatable {
     var phase: DeviceCommandPhase { lifecycle.displayPhase }
 
     init(
-        lifecycle: CommandLifecyclePhase = .confirmed,
-        summary: String = "Confirmed",
+        lifecycle: CommandLifecyclePhase = .unobserved,
+        summary: String = "No reading yet",
         updatedAt: Date = Date(),
         retryCount: Int = 0
     ) {
@@ -99,6 +102,36 @@ struct ReportedDeviceState {
     var nanoleafAppearance: NanoleafAppearance? = nil
 }
 
+extension ExpectedDeviceState {
+    /// Whether a reading shows everything this request asked for. The
+    /// tolerances cover each vendor's rounding, not a different setting.
+    func matches(_ reported: ReportedDeviceState) -> Bool {
+        if let appearance = nanoleafAppearance, appearance != reported.nanoleafAppearance { return false }
+        if let value = isOn, value != reported.isOn { return false }
+        if let value = brightness, abs(value - reported.brightness) > 0.03 { return false }
+        if let value = kelvin, abs(value - reported.kelvin) > 100 { return false }
+        if let value = color {
+            let distance = max(
+                abs(value.red - reported.red),
+                max(abs(value.green - reported.green), abs(value.blue - reported.blue))
+            )
+            if distance > 0.06 { return false }
+        }
+        return true
+    }
+}
+
+extension ReportedDeviceState {
+    init(_ confirmed: ConfirmedDeviceState) {
+        let rgb = ExternalChange.rgbValue(hex: confirmed.colorHex) ?? 0xFFFFFF
+        self.init(isOn: confirmed.isOn, brightness: confirmed.brightness,
+                  red: Double((rgb >> 16) & 0xFF) / 255,
+                  green: Double((rgb >> 8) & 0xFF) / 255,
+                  blue: Double(rgb & 0xFF) / 255,
+                  kelvin: confirmed.kelvin, nanoleafAppearance: confirmed.nanoleafAppearance)
+    }
+}
+
 /// Owns the vendor-neutral lifecycle of lighting commands. Vendor clients
 /// still encode packets and perform transport; this coordinator tracks the
 /// command from queueing through confirmation, failure, timeout, or cancel.
@@ -110,6 +143,25 @@ final class CommandCoordinator {
         var confirmedStates: [String: ConfirmedDeviceState] = [:]
         var expectedStates: [String: ExpectedDeviceState] = [:]
         var recoveringDeviceIDs: Set<String> = []
+        /// What a failed or timed-out command asked for. Kept until the light
+        /// shows it or something newer is asked, so a light that merely
+        /// answers again is not mistaken for one that took the change.
+        var failedExpectations: [String: ExpectedDeviceState] = [:]
+        /// Lights whose last layout (segments, zones) was sent but which
+        /// report nothing about it. Confirming their power or brightness does
+        /// not confirm the layout.
+        var unreadableLayoutIDs: Set<String> = []
+    }
+
+    /// Enough of a sent command to send it again.
+    private struct IssuedCommand {
+        let key: String
+        let summary: String
+        let debounceNanoseconds: UInt64?
+        let simulated: SimulatedCommand?
+        let send: @MainActor () -> Void
+        let refresh: @MainActor () -> Void
+        let timedOut: @MainActor () -> Void
     }
 
     struct Timing {
@@ -141,6 +193,8 @@ final class CommandCoordinator {
     private var commandTimeoutTasks: [String: Task<Void, Never>] = [:]
     private var confirmationRefreshTasks: [String: Task<Void, Never>] = [:]
     private var settlingTasks: [String: Task<Void, Never>] = [:]
+    /// The commands behind each light's current request, in send order.
+    private var issuedCommands: [String: [IssuedCommand]] = [:]
 
     init(
         state: State = State(),
@@ -165,6 +219,7 @@ final class CommandCoordinator {
     func markQueued(_ deviceID: String, summary: String = "Applying change") {
         updateState {
             state.recoveringDeviceIDs.remove(deviceID)
+            state.failedExpectations.removeValue(forKey: deviceID)
             state.pendingDeviceIDs.insert(deviceID)
             state.commandStates[deviceID] = DeviceCommandState(
                 lifecycle: .queued,
@@ -218,17 +273,37 @@ final class CommandCoordinator {
         // A recovery asks for a reading rather than a particular desired state.
         // Discovery alone does not call this method, so it cannot confirm one.
         if state.recoveringDeviceIDs.contains(deviceID) { return true }
-        guard let expected = state.expectedStates[deviceID] else { return false }
-        if let appearance = expected.nanoleafAppearance, appearance != reported.nanoleafAppearance { return false }
-        if let value = expected.isOn, value != reported.isOn { return false }
-        if let value = expected.brightness, abs(value - reported.brightness) > 0.03 { return false }
-        if let value = expected.kelvin, abs(value - reported.kelvin) > 100 { return false }
-        if let value = expected.color {
-            let distance = max(
-                abs(value.red - reported.red),
-                max(abs(value.green - reported.green), abs(value.blue - reported.blue))
-            )
-            if distance > 0.06 { return false }
+        // A reply that arrives while a command is still waiting to be sent was
+        // not caused by it, whatever it happens to say.
+        guard !hasUnsentCommand(deviceID), let expected = state.expectedStates[deviceID] else { return false }
+        return expected.matches(reported)
+    }
+
+    private func hasUnsentCommand(_ deviceID: String) -> Bool {
+        commandTasks.keys.contains { $0.hasPrefix("\(deviceID)|") }
+    }
+
+    /// Whether this light has a failed change that can be sent again.
+    func canRetryFailedChange(deviceID: String) -> Bool {
+        state.commandStates[deviceID]?.phase == .failed && issuedCommands[deviceID]?.isEmpty == false
+    }
+
+    /// Sends a failed change again, exactly as it was asked for. Only lights
+    /// whose last change failed are touched. Returns false when there is
+    /// nothing to send.
+    @discardableResult
+    func retryFailedChange(deviceID: String) -> Bool {
+        guard canRetryFailedChange(deviceID: deviceID), let commands = issuedCommands[deviceID] else { return false }
+        let expected = state.failedExpectations[deviceID]
+        let attempts = state.commandStates[deviceID]?.retryCount ?? 0
+        for command in commands {
+            enqueue(deviceID: deviceID, coalescingKey: command.key, summary: command.summary,
+                    debounceNanoseconds: command.debounceNanoseconds, simulated: command.simulated,
+                    send: command.send, refresh: command.refresh, timedOut: command.timedOut)
+        }
+        updateState {
+            state.expectedStates[deviceID] = expected
+            state.commandStates[deviceID]?.retryCount = attempts + 1
         }
         return true
     }
@@ -245,7 +320,17 @@ final class CommandCoordinator {
     ) {
         settlingTasks[deviceID]?.cancel()
         settlingTasks[deviceID] = nil
+        if state.commandStates[deviceID]?.phase == .failed {
+            // A new request replaces the failed one rather than joining it.
+            issuedCommands[deviceID] = nil
+        }
+        issuedCommands[deviceID, default: []].removeAll { $0.key == coalescingKey }
+        issuedCommands[deviceID, default: []].append(IssuedCommand(
+            key: coalescingKey, summary: summary, debounceNanoseconds: debounceNanoseconds,
+            simulated: simulated, send: send, refresh: refresh, timedOut: timedOut
+        ))
         markQueued(deviceID, summary: summary)
+        if Self.replacesLayout(coalescingKey) { updateState { state.unreadableLayoutIDs.remove(deviceID) } }
         let taskKey = "\(deviceID)|\(coalescingKey)"
         commandTasks[taskKey]?.cancel()
         let taskToken = UUID()
@@ -259,13 +344,16 @@ final class CommandCoordinator {
                 let failed = simulated.isStale()
                 self.updateState {
                     self.state.pendingDeviceIDs.remove(deviceID)
+                    if failed { self.state.failedExpectations[deviceID] = self.state.expectedStates[deviceID] }
                     self.state.expectedStates.removeValue(forKey: deviceID)
                     self.state.commandStates[deviceID] = DeviceCommandState(
                         lifecycle: failed ? .failed : .applied,
                         summary: failed ? "Simulated timeout" : "Simulated: \(summary)",
-                        updatedAt: self.now()
+                        updatedAt: self.now(),
+                        retryCount: self.state.commandStates[deviceID]?.retryCount ?? 0
                     )
                 }
+                if !failed { self.issuedCommands[deviceID] = nil }
                 if failed {
                     simulated.didFail()
                 } else {
@@ -275,7 +363,7 @@ final class CommandCoordinator {
                               self.state.commandStates[deviceID]?.phase == .applied else { return }
                         self.updateState {
                             self.state.commandStates[deviceID] = DeviceCommandState(
-                                lifecycle: .confirmed,
+                                lifecycle: self.settledLifecycle(deviceID),
                                 summary: "Simulated: \(summary)",
                                 updatedAt: self.now(),
                                 retryCount: self.state.commandStates[deviceID]?.retryCount ?? 0
@@ -306,11 +394,18 @@ final class CommandCoordinator {
         }
     }
 
+    /// Folds in a reply from the light. `carriesState` is false for replies
+    /// that only prove it is reachable (discovery, zone readings): those say
+    /// nothing about power, level or colour, so they neither confirm a
+    /// command nor become the last reported state.
     func recordObservation(
         deviceID: String,
         confirmedState: ConfirmedDeviceState,
-        confirmsPendingCommand: Bool
+        confirmsPendingCommand: Bool,
+        carriesState: Bool = true
     ) {
+        guard carriesState else { return }
+        let wasRecovering = state.recoveringDeviceIDs.contains(deviceID)
         if confirmsPendingCommand {
             commandTimeoutTasks[deviceID]?.cancel()
             commandTimeoutTasks[deviceID] = nil
@@ -319,6 +414,13 @@ final class CommandCoordinator {
         }
 
         guard confirmsPendingCommand || !state.pendingDeviceIDs.contains(deviceID) else { return }
+        // A light that answers has not necessarily taken the change that
+        // failed. The failure stands until a reading shows what was asked.
+        let outstanding = state.failedExpectations[deviceID]
+        let stillUnapplied = (wasRecovering || !confirmsPendingCommand)
+            && outstanding.map { !$0.matches(ReportedDeviceState(confirmedState)) } ?? false
+        // A layout send in flight is not settled by a status reading either.
+        let awaitingLayout = !confirmsPendingCommand && state.unreadableLayoutIDs.contains(deviceID)
         updateState {
             if confirmsPendingCommand {
                 state.pendingDeviceIDs.remove(deviceID)
@@ -326,23 +428,42 @@ final class CommandCoordinator {
                 state.recoveringDeviceIDs.remove(deviceID)
             }
             state.confirmedStates[deviceID] = confirmedState
-            state.commandStates[deviceID] = DeviceCommandState(
-                lifecycle: confirmsPendingCommand ? .applied : .confirmed,
-                summary: confirmsPendingCommand ? "Confirmed by light" : "Confirmed",
-                updatedAt: now(),
-                retryCount: state.commandStates[deviceID]?.retryCount ?? 0
-            )
+            let retryCount = state.commandStates[deviceID]?.retryCount ?? 0
+            if stillUnapplied {
+                state.commandStates[deviceID] = DeviceCommandState(
+                    lifecycle: .timedOut,
+                    summary: "Answering, but the last change is not on the light",
+                    updatedAt: now(),
+                    retryCount: retryCount
+                )
+            } else if awaitingLayout {
+                if state.commandStates[deviceID]?.phase == .failed {
+                    state.failedExpectations.removeValue(forKey: deviceID)
+                    state.commandStates[deviceID] = DeviceCommandState(
+                        lifecycle: .sent, summary: "Sent", updatedAt: now(), retryCount: retryCount)
+                }
+            } else {
+                state.failedExpectations.removeValue(forKey: deviceID)
+                state.commandStates[deviceID] = DeviceCommandState(
+                    lifecycle: confirmsPendingCommand ? .applied : .confirmed,
+                    summary: confirmsPendingCommand ? "Confirmed by light" : "Confirmed",
+                    updatedAt: now(),
+                    retryCount: retryCount
+                )
+            }
         }
+        if !stillUnapplied { issuedCommands[deviceID] = nil }
 
-        guard confirmsPendingCommand else { return }
+        guard confirmsPendingCommand, !stillUnapplied else { return }
         settlingTasks[deviceID]?.cancel()
         settlingTasks[deviceID] = Task { @MainActor [weak self] in
             guard let self, await self.awaitDelay(self.timing.appliedDisplayNanoseconds),
                   self.state.commandStates[deviceID]?.phase == .applied else { return }
             self.updateState {
+                let settled = self.settledLifecycle(deviceID)
                 self.state.commandStates[deviceID] = DeviceCommandState(
-                    lifecycle: .confirmed,
-                    summary: "Confirmed",
+                    lifecycle: settled,
+                    summary: settled == .confirmed ? "Confirmed" : "Sent",
                     updatedAt: self.now(),
                     retryCount: self.state.commandStates[deviceID]?.retryCount ?? 0
                 )
@@ -361,7 +482,7 @@ final class CommandCoordinator {
         updateState {
             for deviceID in deviceIDs {
                 state.pendingDeviceIDs.remove(deviceID)
-                state.expectedStates.removeValue(forKey: deviceID)
+                keepFailedExpectation(deviceID)
                 state.recoveringDeviceIDs.remove(deviceID)
                 state.commandStates[deviceID] = DeviceCommandState(
                     lifecycle: .failed,
@@ -383,11 +504,14 @@ final class CommandCoordinator {
 
         for deviceID in deviceIDs {
             cancelTasks(for: deviceID)
+            issuedCommands[deviceID] = nil
         }
         updateState {
             for deviceID in deviceIDs {
                 state.pendingDeviceIDs.remove(deviceID)
                 state.expectedStates.removeValue(forKey: deviceID)
+                state.failedExpectations.removeValue(forKey: deviceID)
+                state.unreadableLayoutIDs.remove(deviceID)
                 state.recoveringDeviceIDs.remove(deviceID)
                 state.commandStates[deviceID] = DeviceCommandState(
                     lifecycle: .cancelled,
@@ -428,7 +552,9 @@ final class CommandCoordinator {
     ) {
         cancelTasks(for: deviceID)
         updateState {
-            state.expectedStates.removeValue(forKey: deviceID)
+            // Asking whether the light is there does not give up on what it
+            // was last asked to do.
+            keepFailedExpectation(deviceID)
             state.pendingDeviceIDs.insert(deviceID)
             state.recoveringDeviceIDs.insert(deviceID)
             state.commandStates[deviceID] = DeviceCommandState(
@@ -441,9 +567,14 @@ final class CommandCoordinator {
         refresh()
     }
 
+    /// Records a layout the light cannot report back. It ends as `.sent`, and
+    /// stays there through later status readings, until the light is given a
+    /// solid colour or reads the layout back (`confirmLayout`).
     func recordUnconfirmedSend(deviceID: String, summary: String) {
         settlingTasks[deviceID]?.cancel()
         updateState {
+            state.failedExpectations.removeValue(forKey: deviceID)
+            state.unreadableLayoutIDs.insert(deviceID)
             state.commandStates[deviceID] = DeviceCommandState(
                 lifecycle: .sending,
                 summary: summary,
@@ -475,6 +606,42 @@ final class CommandCoordinator {
         }
     }
 
+    /// The light read back the layout it was sent, so it is confirmed after
+    /// all. Ignored while another command is still being checked.
+    func confirmLayout(deviceID: String) {
+        guard state.unreadableLayoutIDs.contains(deviceID) else { return }
+        updateState {
+            state.unreadableLayoutIDs.remove(deviceID)
+            guard !state.pendingDeviceIDs.contains(deviceID) else { return }
+            state.commandStates[deviceID] = DeviceCommandState(
+                lifecycle: .confirmed,
+                summary: "Confirmed",
+                updatedAt: now(),
+                retryCount: state.commandStates[deviceID]?.retryCount ?? 0
+            )
+        }
+    }
+
+    /// Where a finished command settles: confirmed, unless part of what was
+    /// sent is a layout the light has no way to report.
+    private func settledLifecycle(_ deviceID: String) -> CommandLifecyclePhase {
+        state.unreadableLayoutIDs.contains(deviceID) ? .sent : .confirmed
+    }
+
+    /// Moves what a command asked for aside when it fails. A connection check
+    /// asks for nothing, so it leaves the request it was checking on in place.
+    private func keepFailedExpectation(_ deviceID: String) {
+        if let expected = state.expectedStates.removeValue(forKey: deviceID) {
+            state.failedExpectations[deviceID] = expected
+        }
+    }
+
+    /// Solid colour and white commands replace a layout; power and level
+    /// leave it on the light.
+    private static func replacesLayout(_ coalescingKey: String) -> Bool {
+        coalescingKey == "color" || coalescingKey == "kelvin"
+    }
+
     func resumePendingCommand(
         deviceID: String,
         refresh: @escaping @MainActor () -> Void,
@@ -502,6 +669,7 @@ final class CommandCoordinator {
                 state.recoveringDeviceIDs = []
             }
         }
+        issuedCommands = [:]
     }
 
     func restore(_ restoredState: State) {
@@ -531,7 +699,7 @@ final class CommandCoordinator {
                   self.state.commandStates[deviceID]?.phase == .sending else { return }
             self.updateState {
                 self.state.pendingDeviceIDs.remove(deviceID)
-                self.state.expectedStates.removeValue(forKey: deviceID)
+                self.keepFailedExpectation(deviceID)
                 self.state.recoveringDeviceIDs.remove(deviceID)
                 self.state.commandStates[deviceID] = DeviceCommandState(
                     lifecycle: .timedOut,

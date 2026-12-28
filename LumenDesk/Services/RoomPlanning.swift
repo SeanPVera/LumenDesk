@@ -158,6 +158,18 @@ enum PlanLayout {
         return nil
     }
 
+    /// Gives every room without a block one, leaving existing blocks alone.
+    static func fillMissingFrames(_ rooms: inout [Room]) {
+        var occupied = rooms.compactMap(\.planFrame)
+        for index in rooms.indices where rooms[index].planFrame == nil {
+            let span = defaultSpan(fixtureCount: rooms[index].lightIDs.count)
+            let frame = firstFreeFrame(width: span.width, height: span.height, among: occupied)
+                ?? RoomPlanFrame(column: 0, row: occupied.map(\.maxRow).max() ?? 0)
+            rooms[index].planFrame = frame
+            occupied.append(frame)
+        }
+    }
+
     private static func nextEmptyRow(after placed: [RoomPlanFrame]) -> Int {
         (placed.map(\.maxRow).max() ?? 0)
     }
@@ -193,6 +205,19 @@ enum PlanLayout {
     /// to be in the same place tomorrow.
     static func defaultAnchors(count: Int) -> [PlanAnchor] {
         guard count > 0 else { return [] }
+        // Two rows of more than this many crowd until neighbours overlap, so
+        // a bigger room fills rows of five.
+        guard count <= 8 else {
+            let columns = 5
+            let rows = (count + columns - 1) / columns
+            return (0..<count).map { index in
+                let row = index / columns
+                let inRow = min(columns, count - row * columns)
+                let inset = Double(columns - inRow) / 2
+                return PlanAnchor(x: (Double(index % columns) + inset + 0.5) / Double(columns),
+                                  y: 0.08 + 0.84 * Double(row) / Double(rows - 1))
+            }
+        }
         return (0..<count).map { index in
             PlanAnchor(x: Double(index + 1) / Double(count + 1),
                        y: index.isMultiple(of: 2) ? 0.38 : 0.64)
@@ -353,11 +378,6 @@ enum RoomWorkspaceSelection {
         return remaining.isEmpty && !selected.isEmpty ? selected : remaining
     }
 
-    static func targets(selected: Set<String>, available: [String]) -> Set<String> {
-        // A nonempty stale selection must never expand into a room-wide action.
-        selected.isEmpty ? Set(available) : selected.intersection(available)
-    }
-
     /// Every fixture in the room that is not selected now. Members that have
     /// left the room drop out rather than surviving as hidden selections.
     static func inverted(selected: Set<String>, available: [String]) -> Set<String> {
@@ -393,7 +413,8 @@ enum RoomWorkspaceSelection {
 }
 
 /// Region selection is explicit: None must never expand to the whole device.
-/// Room bulk selection intentionally has different semantics above.
+/// A room's lights follow the same rule through `RoomTarget`, whose untouched
+/// default is the only thing that means the whole room.
 enum SpectrumRegionSelection {
     static func targets(selected: Set<Int>, available: Set<Int>) -> Set<Int> {
         selected.intersection(available)

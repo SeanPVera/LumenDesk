@@ -3,210 +3,6 @@ import Combine
 import Foundation
 import UniformTypeIdentifiers
 
-// MARK: - Direction A session state
-
-/// View state for the foreground room session. Desired and observed fixture
-/// state remain in `LightManager`; this store only remembers where the person
-/// is looking and which direct-manipulation tool is open.
-@MainActor
-final class RoomCanvasSessionStore: ObservableObject {
-    @Published var selectedRoomID: UUID?
-    @Published var selectedFixtureIDs: Set<String> = []
-    @Published var showingComposer = false
-    @Published var showingAddOrRepair = false
-    @Published var showingLive = false
-    @Published var showingSettings = false
-    @Published var showingLooks = false
-    /// The Look open in the composer for editing; nil composes a new one.
-    @Published var editingLookID: UUID?
-    /// The light whose page is open in the detail column, replacing the
-    /// Room Stage until the person goes back.
-    @Published var editorDeviceID: String?
-    /// "Save current as a Look" prompt, owned by the shell so ⌘S works
-    /// whether the Room Stage or a Light Page is showing.
-    @Published var namingCurrentLook = false
-    /// A sheet waiting for a sibling sheet to finish dismissing.
-    private(set) var pendingSheet: RoomCanvasSheet?
-    private var selectionRoomID: UUID?
-
-    /// The sheet on screen, if any. The shell hangs five sibling sheets
-    /// off one view; only one can be presented at a time.
-    var presentedSheet: RoomCanvasSheet? {
-        if showingComposer { return .composer }
-        if showingAddOrRepair { return .addLights }
-        if showingLive { return .live }
-        if showingSettings { return .settings }
-        if showingLooks { return .looks }
-        return nil
-    }
-
-    func isShowing(_ sheet: RoomCanvasSheet) -> Bool {
-        switch sheet {
-        case .composer: return showingComposer
-        case .addLights: return showingAddOrRepair
-        case .live: return showingLive
-        case .settings: return showingSettings
-        case .looks: return showingLooks
-        }
-    }
-
-    func setShowing(_ sheet: RoomCanvasSheet, _ value: Bool) {
-        switch sheet {
-        case .composer: showingComposer = value
-        case .addLights: showingAddOrRepair = value
-        case .live: showingLive = value
-        case .settings: showingSettings = value
-        case .looks: showingLooks = value
-        }
-    }
-
-    /// Presents `sheet`, dismissing any sibling first. With a sibling up,
-    /// the new sheet follows once the dismissal has had time to finish;
-    /// presenting both in one transaction is dropped by SwiftUI on macOS 13.
-    func present(_ sheet: RoomCanvasSheet, editingLook lookID: UUID? = nil,
-                 handoffDelay: TimeInterval = 0.35) {
-        let current = presentedSheet
-        if current == sheet { return }
-        if sheet == .composer { editingLookID = lookID }
-        for other in RoomCanvasSheet.allCases where other != sheet { setShowing(other, false) }
-        guard current != nil else {
-            pendingSheet = nil
-            setShowing(sheet, true)
-            return
-        }
-        pendingSheet = sheet
-        DispatchQueue.main.asyncAfter(deadline: .now() + handoffDelay) { [weak self] in
-            guard let self, self.pendingSheet == sheet else { return }
-            self.pendingSheet = nil
-            if sheet == .composer { self.editingLookID = lookID }
-            self.setShowing(sheet, true)
-        }
-    }
-
-    /// Opens a light's page and keeps the stage selection on that light,
-    /// so the composer and Identify follow Prev / Next.
-    func openLightPage(_ id: String) {
-        editorDeviceID = id
-        selectedFixtureIDs = [id]
-    }
-
-    func select(_ room: Room, devices: [LightDevice]) {
-        selectedRoomID = room.id
-        selectedFixtureIDs = Set(devices.map(\.id))
-        selectionRoomID = room.id
-        editorDeviceID = nil
-    }
-
-    @discardableResult
-    func select(roomID: UUID, rooms: [Room], devices: [LightDevice]) -> Bool {
-        guard let room = rooms.first(where: { $0.id == roomID }) else { return false }
-        select(room, devices: devices.filter { room.lightIDs.contains($0.id) })
-        return true
-    }
-
-    func reconcile(rooms: [Room], devices: [LightDevice]) {
-        if selectedRoomID == nil || !rooms.contains(where: { $0.id == selectedRoomID }) {
-            selectedRoomID = rooms.first?.id
-        }
-        guard let room = rooms.first(where: { $0.id == selectedRoomID }) else {
-            selectedFixtureIDs = []
-            selectionRoomID = nil
-            return
-        }
-        let knownIDs = Set(devices.map(\.id))
-        let available = room.lightIDs.filter(knownIDs.contains)
-        if selectionRoomID != room.id {
-            selectedFixtureIDs = Set(available)
-            selectionRoomID = room.id
-        } else {
-            selectedFixtureIDs = RoomWorkspaceSelection.reconciled(
-                selected: selectedFixtureIDs,
-                available: available
-            )
-        }
-        if let editorDeviceID, !available.contains(editorDeviceID) {
-            self.editorDeviceID = nil
-        }
-    }
-}
-
-enum RoomCanvasSheet: CaseIterable, Equatable {
-    case composer, addLights, live, settings, looks
-}
-
-enum RoomCanvasStatus: Int, CaseIterable, Equatable {
-    case confirmed
-    case pending
-    case changedElsewhere
-    case needsAttention
-
-    var title: String {
-        switch self {
-        case .confirmed: return "Confirmed"
-        case .pending: return "Pending"
-        case .changedElsewhere: return "Changed elsewhere"
-        case .needsAttention: return "Needs attention"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .confirmed: return "checkmark.circle.fill"
-        case .pending: return "clock.fill"
-        case .changedElsewhere: return "arrow.triangle.2.circlepath.circle.fill"
-        case .needsAttention: return "exclamationmark.triangle.fill"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .confirmed: return Lumen.verdigris
-        case .pending: return Lumen.warn
-        case .changedElsewhere: return Polar.changed
-        case .needsAttention: return Lumen.fail
-        }
-    }
-
-    @MainActor
-    static func resolve(_ lights: [LightDevice], manager: LightManager) -> RoomCanvasStatus {
-        if lights.contains(where: { $0.isStale || manager.commandState(for: $0.id).phase == .failed }) {
-            return .needsAttention
-        }
-        if lights.contains(where: {
-            let phase = manager.commandState(for: $0.id).phase
-            return phase == .queued || phase == .sending || phase == .applied
-        }) {
-            return .pending
-        }
-        if lights.contains(where: { manager.externalChanges[$0.id] != nil }) {
-            return .changedElsewhere
-        }
-        return .confirmed
-    }
-}
-
-struct RoomCanvasStatusBadge: View {
-    let status: RoomCanvasStatus
-    var compact = false
-
-    var body: some View {
-        Label(status.title, systemImage: status.symbol)
-            .font(LumenType.body(size: compact ? 12 : 13, weight: .semibold))
-            .foregroundStyle(status.color)
-            .padding(.horizontal, compact ? 8 : 10)
-            .padding(.vertical, compact ? 5 : 7)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(status.color.opacity(status == .changedElsewhere ? 0.08 : 0.11))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .stroke(status.color.opacity(0.42), lineWidth: 1)
-            )
-            .accessibilityLabel("Status: \(status.title)")
-    }
-}
-
 // MARK: - Changed elsewhere
 
 /// What changed outside LumenDesk on these fixtures, and the two answers to
@@ -235,7 +31,7 @@ struct ExternalChangeNotice: View {
                         .font(.polarUI(12))
                         .foregroundStyle(Polar.meter)
                 }
-                HStack(spacing: 8) {
+                PolarToolRow(spacing: 8) {
                     Button(changes.count == 1 ? "Put it back" : "Put \(changes.count) back") {
                         manager.overrideExternalChange(deviceIDs: deviceIDs)
                     }
@@ -319,10 +115,14 @@ struct RoomCanvasShellView: View {
     @EnvironmentObject private var manager: LightManager
     @StateObject private var session = RoomCanvasSessionStore()
     @AppStorage(AppPreferenceKey.roomCanvasOpenRequest) private var openRoomRequest = ""
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     let startInSetup: Bool
     let onPrepared: () -> Void
     @State private var handledInitialSetup: Bool = false
     @State private var currentLookName: String = ""
+    @State private var lookSaveFailure: String? = nil
 
     init(startInSetup: Bool = false, onPrepared: @escaping () -> Void = {}) {
         self.startInSetup = startInSetup
@@ -338,31 +138,21 @@ struct RoomCanvasShellView: View {
         return manager.devices.first { $0.id == id }
     }
 
+    /// iPhone, and iPad windows too narrow for two columns. A split view
+    /// collapsed to one column only moves on through a selection it owns, so
+    /// tapping a room there highlighted it and went nowhere.
+    private var usesCompactNavigation: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if manager.isDemoMode { roomCanvasDemoBanner }
-            NavigationSplitView {
-                RoomCanvasSidebar(session: session)
-                    #if os(macOS)
-                    .navigationSplitViewColumnWidth(min: 184, ideal: 218, max: 280)
-                    #endif
-            } detail: {
-                NavigationStack {
-                    if let editorDevice {
-                        LightPageView(
-                            device: editorDevice,
-                            navigate: { session.openLightPage($0) },
-                            close: { session.editorDeviceID = nil }
-                        )
-                        .id(editorDevice.id)
-                    } else if let selectedRoom {
-                        RoomCanvasWorkspace(room: selectedRoom, session: session)
-                    } else {
-                        RoomCanvasEmptyState(openSetup: { session.showingAddOrRepair = true })
-                    }
-                }
-            }
-            .navigationSplitViewStyle(.balanced)
+            navigation
         }
         .font(LumenType.body())
         .foregroundStyle(Lumen.graphite)
@@ -378,7 +168,7 @@ struct RoomCanvasShellView: View {
             consumeOpenRoomRequest(openRoomRequest)
             if startInSetup, !handledInitialSetup {
                 handledInitialSetup = true
-                session.showingAddOrRepair = true
+                session.present(.addLights)
             }
         }
         .onReceive(manager.$rooms) { rooms in
@@ -394,25 +184,30 @@ struct RoomCanvasShellView: View {
         .alert("Save current as a Look", isPresented: $session.namingCurrentLook) {
             TextField("Look name", text: $currentLookName)
             Button("Cancel", role: .cancel) {}
-            Button("Save") {
-                guard let selectedRoom else { return }
-                _ = manager.captureLook(name: currentLookName, deviceIDs: Set(selectedRoom.lightIDs))
-            }
-            .disabled(currentLookName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Save") { saveCurrentLook() }
+                .disabled(currentLookName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: {
-            Text("Captures the power, colour, brightness, and supported spatial output in \(selectedRoom?.name ?? "this room").")
+            Text("Saves how all \(selectedRoom.map { manager.devices(in: $0).count } ?? 0) lights in \(selectedRoom?.name ?? "this room") look now. No light changes.")
+        }
+        .alert("Look not saved", isPresented: Binding(
+            get: { lookSaveFailure != nil },
+            set: { if !$0 { lookSaveFailure = nil } }
+        )) {
+            Button("Retry") { saveCurrentLook() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(lookSaveFailure ?? "") \u{201C}\(currentLookName)\u{201D} isn\u{2019}t in your Looks yet.")
         }
         .onChange(of: openRoomRequest) { request in
             consumeOpenRoomRequest(request)
         }
-        .sheet(isPresented: $session.showingComposer, onDismiss: {
-            manager.stopSceneRehearsal(restore: true)
-            session.editingLookID = nil
-        }) {
+        // Each composer ends its own preview as it closes. One running from
+        // the shelf, or lights changed by hand since, are not its business.
+        .sheet(isPresented: $session.showingComposer, onDismiss: { session.editingLookID = nil }) {
             if let selectedRoom {
                 LookComposerView(
                     room: selectedRoom,
-                    initialSelection: session.selectedFixtureIDs,
+                    target: session.target,
                     editing: session.editingLookID.flatMap { id in manager.scenes.first { $0.id == id } }
                 )
                 .environmentObject(manager)
@@ -421,7 +216,9 @@ struct RoomCanvasShellView: View {
         .sheet(isPresented: $session.showingAddOrRepair) {
             AddOrRepairRoomView(
                 selectedRoomID: $session.selectedRoomID,
-                onFinish: onPrepared
+                onFinish: onPrepared,
+                openRoom: { session.select(roomID: $0, rooms: manager.rooms, devices: manager.devices) },
+                asksBeforeSearching: startInSetup
             )
                 .environmentObject(manager)
         }
@@ -435,16 +232,81 @@ struct RoomCanvasShellView: View {
             RoomCanvasSettingsView(showsDone: true)
                 .sheetFrame(minWidth: 560, idealWidth: 640, minHeight: 460, idealHeight: 540)
                 .environmentObject(manager)
+                .managedActionConfirmations(manager)
         }
         .sheet(isPresented: $session.showingLooks) {
             if let selectedRoom {
                 LooksLibraryView(
                     room: selectedRoom,
+                    target: session.target,
                     compose: { session.present(.composer) },
                     edit: { look in session.present(.composer, editingLook: look.id) }
                 )
                 .environmentObject(manager)
             }
+        }
+        .sheet(isPresented: $session.showingRoomStatus) {
+            if let selectedRoom {
+                RoomStatusView(room: selectedRoom, openSetup: { session.present(.addLights) })
+                    .environmentObject(manager)
+            }
+        }
+    }
+
+    // MARK: Navigation
+
+    @ViewBuilder
+    private var navigation: some View {
+        if usesCompactNavigation {
+            CompactRoomStack(session: session) {
+                RoomCanvasSidebar(session: session, isCompact: true)
+            } destination: { route in
+                switch route {
+                case .room: roomDetail
+                case .light: lightDetail
+                }
+            }
+        } else {
+            NavigationSplitView {
+                RoomCanvasSidebar(session: session, isCompact: false)
+                    #if os(macOS)
+                    .navigationSplitViewColumnWidth(min: 184, ideal: 218, max: 280)
+                    #endif
+            } detail: {
+                NavigationStack {
+                    if editorDevice != nil {
+                        lightDetail
+                    } else {
+                        roomDetail
+                    }
+                }
+            }
+            .navigationSplitViewStyle(.balanced)
+        }
+    }
+
+    @ViewBuilder
+    private var roomDetail: some View {
+        if let selectedRoom {
+            RoomCanvasWorkspace(room: selectedRoom, session: session)
+        } else {
+            RoomCanvasEmptyState(openSetup: { session.present(.addLights) })
+        }
+    }
+
+    @ViewBuilder
+    private var lightDetail: some View {
+        // The page being left stays drawn while Back slides it away.
+        let id = session.editorDeviceID ?? session.lastOpenedLightID
+        if let device = manager.devices.first(where: { $0.id == id }) {
+            LightPageView(
+                device: device,
+                showsBackButton: !usesCompactNavigation,
+                navigate: { session.openLightPage($0) },
+                openSetup: { session.present(.addLights) },
+                close: { session.closeLightPage() }
+            )
+            .id(device.id)
         }
     }
 
@@ -499,6 +361,18 @@ struct RoomCanvasShellView: View {
         session.namingCurrentLook = true
     }
 
+    private func saveCurrentLook() {
+        guard let selectedRoom else { return }
+        lookSaveFailure = nil
+        do {
+            _ = try manager.commitCapturedLook(name: currentLookName, deviceIDs: Set(selectedRoom.lightIDs))
+        } catch {
+            // The alert that asked for the name has to finish closing first.
+            let reason = error.localizedDescription
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { lookSaveFailure = reason }
+        }
+    }
+
     private func consumeOpenRoomRequest(_ request: String) {
         guard !request.isEmpty else { return }
         guard let roomID = UUID(uuidString: request) else {
@@ -521,7 +395,7 @@ struct RoomCanvasShellView: View {
                 .font(LumenType.body(size: 12, weight: .semibold))
             Spacer()
             Button("Return to live") { manager.exitDemoMode() }
-                .buttonStyle(.bordered)
+                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -536,14 +410,17 @@ struct RoomCanvasShellView: View {
             if let summary = manager.lastActionSummary,
                !(manager.isDemoMode && summary.localizedCaseInsensitiveContains("Sample Room")) {
                 HStack(spacing: 10) {
-                    Label(summary, systemImage: "arrow.uturn.backward.circle")
-                    if manager.canUndo {
+                    Label(summary, systemImage: "info.circle")
+                        .fixedSize(horizontal: false, vertical: true)
+                    // A preview has its own Keep and Restore on the shelf.
+                    if manager.canUndo, manager.lookPreview == nil {
                         Button("Undo") { manager.undo() }
+                            .accessibilityHint("Puts the lights back to before this change")
                     }
                     Button {
                         manager.dismissLastActionSummary()
                     } label: {
-                        Image(systemName: "xmark")
+                        Image(systemName: "xmark").lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss")
@@ -551,8 +428,8 @@ struct RoomCanvasShellView: View {
                 .font(LumenType.body(size: 12, weight: .semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Lumen.floor, in: Capsule(style: .continuous))
-                .overlay(Capsule(style: .continuous).stroke(Lumen.rule, lineWidth: 1))
+                .background(Lumen.floor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Lumen.rule, lineWidth: 1))
             }
             if let error = manager.commandError {
                 RoomCanvasCommandToast(
@@ -563,32 +440,85 @@ struct RoomCanvasShellView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 76)
+        .padding(.bottom, showsPinnedControls ? session.bottomChromeHeight + 8 : 76)
+    }
+
+    /// Whether the room's pinned controls are on screen, for a message to sit
+    /// above and not on.
+    private var showsPinnedControls: Bool {
+        guard session.bottomChromeHeight > 0 else { return false }
+        if usesCompactNavigation { return session.compactPath == [.room] }
+        return session.selectedRoomID != nil && session.editorDeviceID == nil
+    }
+}
+
+/// The one-column navigation stack. It keeps a path of its own and trades
+/// changes with the session, once per change in either direction. Bound to the
+/// session directly, the path looked new every time anything in the session
+/// published; two of those in one frame and SwiftUI dropped the push ("bound
+/// path tried to update multiple times per frame"), so Open did nothing.
+private struct CompactRoomStack<Root: View, Destination: View>: View {
+    @ObservedObject var session: RoomCanvasSessionStore
+    private let root: Root
+    private let destination: (RoomCanvasRoute) -> Destination
+    @State private var path: [RoomCanvasRoute]
+
+    init(session: RoomCanvasSessionStore, @ViewBuilder root: () -> Root,
+         @ViewBuilder destination: @escaping (RoomCanvasRoute) -> Destination) {
+        self.session = session
+        self.root = root()
+        self.destination = destination
+        // Arriving from a split view, by rotation or a narrower window, opens
+        // on whatever was open there.
+        _path = State(initialValue: session.compactPath)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            root.navigationDestination(for: RoomCanvasRoute.self, destination: destination)
+        }
+        .onChange(of: session.compactPath) { wanted in
+            if path != wanted { path = wanted }
+        }
+        // Back, or a swipe from the edge.
+        .onChange(of: path) { shown in session.setCompactPath(shown) }
     }
 }
 
 private struct RoomCanvasSidebar: View {
     @EnvironmentObject private var manager: LightManager
     @ObservedObject var session: RoomCanvasSessionStore
+    /// The whole screen on iPhone, where rows lead somewhere and nobody has a
+    /// Command key.
+    let isCompact: Bool
+
+    #if os(iOS)
+    private static let showsName = false
+    #else
+    private static let showsName = true
+    #endif
     @State private var renamingRoomID: UUID? = nil
     @State private var renamedRoomName: String = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                LumenHexMark(size: 26)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("LumenDesk")
-                        .font(.polarDisplay(17, weight: .bold))
-                    Text("Lighting instrument")
-                        .font(.polarUI(12))
-                        .foregroundStyle(Polar.meter)
+            // On iOS the navigation bar above this already says LumenDesk.
+            if Self.showsName {
+                HStack(spacing: 10) {
+                    LumenHexMark(size: 26)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("LumenDesk")
+                            .font(.polarDisplay(17, weight: .bold))
+                        Text("Lighting instrument")
+                            .font(.polarUI(12))
+                            .foregroundStyle(Polar.meter)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
-            .padding(.bottom, 14)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
@@ -616,18 +546,28 @@ private struct RoomCanvasSidebar: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     LookSwatchDots(look: look)
-                                    Text(look.name)
-                                        .font(.polarUI(13))
-                                        .foregroundStyle(Polar.chalk.opacity(0.86))
-                                        .lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(look.name)
+                                            .font(.polarUI(13))
+                                            .foregroundStyle(Polar.chalk.opacity(0.86))
+                                            .lineLimit(1)
+                                        if let scope = sidebarScope(of: look) {
+                                            Text(scope)
+                                                .font(.polarUI(12))
+                                                .foregroundStyle(Polar.meter)
+                                                .lineLimit(1)
+                                        }
+                                    }
                                     Spacer()
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
+                                .frame(minHeight: PolarTouch.minimum)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .help("Apply \u{201C}\(look.name)\u{201D} (switches to its room if needed)")
+                            .accessibilityLabel("Apply \(look.name)\(sidebarScope(of: look).map { " to \($0)" } ?? "")")
                             .contextMenu {
                                 Button("Apply") { applyFromSidebar(look) }
                                 Button("Edit in Composer\u{2026}") {
@@ -650,30 +590,33 @@ private struct RoomCanvasSidebar: View {
 
             VStack(spacing: 8) {
                 Button {
-                    session.showingAddOrRepair = true
+                    session.present(.addLights)
                 } label: {
                     Label("Add lights", systemImage: "plus")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PolarButtonStyle(kind: .prominent))
-                .help("Add or repair lights (⌘N)")
+                .desktopHelp("Add or repair lights (⌘N)")
 
                 Button {
-                    session.showingSettings = true
+                    session.present(.settings)
                 } label: {
                     Label("Settings", systemImage: "gearshape")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: PolarTouch.minimum, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .font(.polarUI(13))
                 .foregroundStyle(Polar.meter)
                 .padding(.horizontal, 4)
 
+                #if os(macOS)
                 Text("Select a light to open its page. ⌘, Settings")
                     .font(.polarUI(12))
-                    .foregroundStyle(Polar.meter.opacity(0.85))
+                    .foregroundStyle(Polar.meter)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
+                #endif
             }
             .padding(14)
             .overlay(alignment: .top) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
@@ -698,6 +641,14 @@ private struct RoomCanvasSidebar: View {
         }
     }
 
+    /// "Bedroom · 4 lights": who a sidebar Look is about to change.
+    private func sidebarScope(of look: LightingScene) -> String? {
+        guard let room = LookDraftBuilder.room(for: look, rooms: manager.rooms,
+                                               preferring: session.selectedRoomID) else { return nil }
+        let count = room.lightIDs.filter { look.snapshots[$0] != nil }.count
+        return "\(room.name) \u{00B7} \(count) light\(count == 1 ? "" : "s")"
+    }
+
     /// A sidebar Look applies to the room it belongs to: the open room
     /// when it covers any of its fixtures, otherwise the sidebar switches
     /// to the room holding most of them first. Same apply path as the
@@ -716,9 +667,12 @@ private struct RoomCanvasSidebar: View {
 
     private func roomButton(_ room: Room, index: Int) -> some View {
         let lights = manager.devices(in: room)
-        let selected = room.id == session.selectedRoomID
-        let status = RoomCanvasStatus.resolve(lights, manager: manager)
+        let missing = manager.missingFixtures(in: room)
+        let selected = !isCompact && room.id == session.selectedRoomID
+        let summary = RoomStatusSummary(lights: lights, missing: missing, manager: manager)
+        let status = summary.status
         let litCount = lights.filter { $0.isOn && !$0.isStale }.count
+        let isLive = manager.liveShow(for: .room(room.id)) != nil
         return HStack(spacing: 4) {
             Button {
                 session.select(room, devices: lights)
@@ -730,41 +684,60 @@ private struct RoomCanvasSidebar: View {
                         .shadow(color: Polar.roomTint(index).opacity(litCount > 0 ? 0.9 : 0), radius: 4)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(room.name)
-                            .font(.polarUI(13, weight: selected ? .semibold : .regular))
+                            .font(.polarUI(isCompact ? 16 : 13, weight: selected || isCompact ? .semibold : .regular))
                             .foregroundStyle(Polar.chalk)
-                            .lineLimit(1)
+                            .lineLimit(isCompact ? 2 : 1)
                         HStack(spacing: 5) {
-                            Text("\(litCount)/\(lights.count) on")
+                            Text(summary.respondingText ?? "\(litCount)/\(summary.total) on")
                                 .font(.polarMono(12))
                             if status != .confirmed {
                                 Image(systemName: status.symbol)
-                                    .accessibilityLabel(status.title)
+                                    .accessibilityHidden(true)
+                            }
+                            if isLive {
+                                Label("Live", systemImage: "waveform")
+                                    .font(.polarUI(12, weight: .semibold))
+                                    .foregroundStyle(Polar.select)
                             }
                         }
                         .foregroundStyle(status == .confirmed ? Polar.meter : status.color)
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 0)
-                    if index < 9 {
-                        Text("⌘\(index + 1)")
-                            .font(.polarMono(12))
-                            .foregroundStyle(Polar.meter.opacity(0.7))
+                    if isCompact {
+                        Image(systemName: "chevron.right")
+                            .font(.polarUI(13, weight: .semibold))
+                            .foregroundStyle(Polar.meter)
+                    } else {
+                        #if os(macOS)
+                        if index < 9 {
+                            Text("⌘\(index + 1)")
+                                .font(.polarMono(12))
+                                .foregroundStyle(Polar.meter)
+                        }
+                        #endif
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: PolarTouch.minimum, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityLabel(room.name)
+            .accessibilityValue("\(litCount) of \(summary.total) on. \(summary.title)\(isLive ? ". Live is running" : "")")
+            .accessibilityHint("Opens the room")
+            .accessibilityIdentifier("room-row-\(room.name)")
 
             Menu {
                 Button("Rename Room") { beginRenaming(room) }
                 Button("Delete Room", role: .destructive) { manager.deleteRoom(room.id) }
             } label: {
                 Image(systemName: "ellipsis")
-                    .frame(width: 22, height: 30)
+                    .frame(width: max(22, PolarTouch.minimum), height: max(30, PolarTouch.minimum))
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Actions for \(room.name)")
@@ -806,6 +779,7 @@ struct RoomCanvasEmptyState: View {
             Text("Make the room the interface")
                 .font(.polarDisplay(30))
                 .foregroundStyle(Polar.chalk)
+                .multilineTextAlignment(.center)
             Text("Find a fixture, identify it in the room, then place it where you expect to find it.")
                 .font(.polarUI(15))
                 .foregroundStyle(Polar.meter)
@@ -815,10 +789,13 @@ struct RoomCanvasEmptyState: View {
                 Label("Add lights", systemImage: "plus")
             }
             .buttonStyle(PolarButtonStyle(kind: .prominent))
+            #if os(macOS)
             Text("\u{2318}N")
                 .font(.polarMono(11))
                 .foregroundStyle(Polar.meter)
+            #endif
         }
+        .padding(PolarSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Polar.stage)
     }
@@ -831,11 +808,29 @@ private struct RoomCanvasWorkspace: View {
     let room: Room
     @ObservedObject var session: RoomCanvasSessionStore
 
+    /// Touch aims at one light per tap and scrolls from anywhere. The desktop
+    /// clicks to add and remove, and drags lights and selection boxes freely.
+    #if os(iOS)
+    private static let isTouch = true
+    #else
+    private static let isTouch = false
+    #endif
+
     private var currentRoom: Room {
         manager.rooms.first(where: { $0.id == room.id }) ?? room
     }
 
     private var lights: [LightDevice] { manager.devices(in: currentRoom) }
+    private var missing: [MissingFixture] { manager.missingFixtures(in: currentRoom) }
+    private var targetIDs: Set<String> { session.target.deviceIDs(in: lights.map(\.id)) }
+    private var targets: [LightDevice] {
+        let ids = targetIDs
+        return lights.filter { ids.contains($0.id) }
+    }
+    private var targetTitle: String {
+        session.target.title(names: Dictionary(lights.map { ($0.id, $0.label) }, uniquingKeysWith: { first, _ in first }),
+                             available: lights.map(\.id))
+    }
 
     private var selection: Binding<Set<String>> {
         Binding(
@@ -846,43 +841,116 @@ private struct RoomCanvasWorkspace: View {
 
     var body: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
-                header
-                if geometry.size.width >= 880 {
-                    HStack(spacing: 0) {
-                        canvasColumn
-                        Divider().overlay(Lumen.rule)
-                        VStack(spacing: 0) {
-                            lightChecklist(scrolls: true)
-                            selectionInspector
-                        }
-                        .frame(width: min(330, max(280, geometry.size.width * 0.27)))
-                    }
-                    .frame(maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            canvasColumn
-                                .frame(minHeight: 240, idealHeight: 280)
-                            lightChecklist(scrolls: false)
-                            selectionInspector
-                        }
-                    }
-                    .frame(maxHeight: .infinity)
-                }
-                LookShelf(
-                    room: currentRoom,
-                    compose: { session.showingComposer = true }
-                )
-                .layoutPriority(1)
+            if geometry.size.width >= 880 {
+                wideLayout(width: geometry.size.width)
+                    .onAppear { if session.bottomChromeHeight > 0 { session.bottomChromeHeight = 0 } }
+            } else {
+                compactLayout
             }
         }
         .background(Lumen.canvas)
         .navigationTitle(currentRoom.name)
-        .onAppear { reconcileSelection() }
-        .onChange(of: room.id) { _ in reconcileSelection(forceAll: true) }
-        .onChange(of: currentRoom.lightIDs) { _ in reconcileSelection() }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .onDisappear { if session.isArranging { session.isArranging = false } }
     }
+
+    // MARK: Layouts
+
+    private func wideLayout(width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            header
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if hasLights {
+                        notices.padding([.horizontal, .top], 18)
+                        selectionBar.padding([.horizontal, .top], 18)
+                        field.padding(18)
+                    } else {
+                        emptyRoom
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Lumen.canvas)
+                Divider().overlay(Lumen.rule)
+                VStack(spacing: 0) {
+                    RoomLightList(lights: lights, missing: missing, session: session,
+                                  style: Self.isTouch ? .focus : .checklist, scrolls: true)
+                    ScrollView { inspector(showsPrimaryControls: true) }
+                        .background(Lumen.floor.opacity(0.66))
+                }
+                .frame(width: min(330, max(280, width * 0.27)))
+            }
+            .frame(maxHeight: .infinity)
+            shelf.layoutPriority(1)
+        }
+    }
+
+    /// One scroll from top to bottom. What a person came for (who is
+    /// selected, power, brightness) is pinned under it, not at its far end.
+    private var compactLayout: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                compactActions
+                if hasLights {
+                    notices
+                    VStack(spacing: 10) {
+                        selectionBar
+                        field.frame(height: compactFieldHeight)
+                    }
+                    shelf
+                        .clipShape(RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous))
+                    RoomLightList(lights: lights, missing: missing, session: session,
+                                  style: Self.isTouch ? .focus : .checklist, scrolls: false)
+                        .clipShape(RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous))
+                    inspector(showsPrimaryControls: false)
+                        .background(Lumen.floor.opacity(0.66),
+                                    in: RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous))
+                } else {
+                    emptyRoom
+                }
+            }
+            .padding(PolarSpacing.md)
+        }
+        .scrollDisabled(session.isArranging)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if hasLights {
+                RoomControlDock(
+                    target: session.target,
+                    targets: targets,
+                    title: targetTitle,
+                    openLight: { session.openLightPage($0) },
+                    targetWholeRoom: { session.targetWholeRoom() }
+                )
+                .id(targetKey)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: DockHeightKey.self, value: proxy.size.height)
+                })
+            }
+        }
+        .onPreferenceChange(DockHeightKey.self) { height in
+            if abs(session.bottomChromeHeight - height) > 1 { session.bottomChromeHeight = height }
+        }
+    }
+
+    private struct DockHeightKey: PreferenceKey {
+        static var defaultValue: CGFloat { 0 }
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    }
+
+    private var hasLights: Bool { !lights.isEmpty || !missing.isEmpty }
+    private var targetKey: String { targets.map(\.id).sorted().joined(separator: "|") }
+
+    private var compactFieldHeight: CGFloat {
+        switch lights.count + missing.count {
+        case ...6: return 280
+        case ...12: return 340
+        default: return 420
+        }
+    }
+
+    // MARK: Header
 
     private var header: some View {
         ViewThatFits(in: .horizontal) {
@@ -907,6 +975,16 @@ private struct RoomCanvasWorkspace: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
     }
 
+    /// The navigation bar already names the room, so this is status and the
+    /// ways out of it.
+    private var compactActions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            roomStatus
+            PolarFlow { roomTools }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func roomHeading(showsInstruction: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(currentRoom.name)
@@ -921,149 +999,230 @@ private struct RoomCanvasWorkspace: View {
         }
     }
 
-    #if os(macOS)
-    private static let instruction = "Click lights to select, or drag a box across empty floor. Double-click to open; drag a light to move it."
-    #else
-    private static let instruction = "Tap lights to select. Double-tap to open; drag a light to move it."
-    #endif
+    private static let instruction = isTouch
+        ? "Tap a light to control just that one. Use Select for several, and Arrange to move them."
+        : "Click lights to select, or drag a box across empty floor. Double-click to open; drag a light to move it."
 
-    /// The room's status. When it reads Changed elsewhere it is also the way
-    /// to the answer: it selects the lights that changed, and the selection
-    /// panel then says what changed and offers to put them back.
+    /// The room's status, with the counts behind it, and the way to whatever
+    /// it is reporting. On the desktop Changed elsewhere selects those lights,
+    /// whose notice is already on screen; a compact room opens the values and
+    /// both answers directly.
     @ViewBuilder
     private var roomStatus: some View {
-        let status = RoomCanvasStatus.resolve(lights, manager: manager)
-        if status == .changedElsewhere {
-            Button {
-                let changed = lights.map(\.id).filter { manager.externalChanges[$0] != nil }
-                if !changed.isEmpty { session.selectedFixtureIDs = Set(changed) }
-            } label: {
-                RoomCanvasStatusBadge(status: status, compact: true)
+        let summary = RoomStatusSummary(lights: lights, missing: missing, manager: manager)
+        VStack(alignment: .leading, spacing: 4) {
+            if summary.total == 0 {
+                RoomCanvasStatusBadge(summary: summary, compact: true)
+            } else {
+                Button {
+                    let changed = lights.map(\.id).filter { manager.externalChanges[$0] != nil }
+                    if !Self.isTouch, summary.status == .changedElsewhere, !changed.isEmpty {
+                        session.selectedFixtureIDs = Set(changed)
+                    } else {
+                        session.present(.roomStatus)
+                    }
+                } label: {
+                    RoomCanvasStatusBadge(summary: summary, compact: true)
+                        .frame(minHeight: PolarTouch.minimum)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Show what each light reported")
+                .accessibilityHint(summary.status == .changedElsewhere
+                                   ? "Shows what changed, with Put it back and Keep this"
+                                   : "Shows what each light reported")
+                .accessibilityIdentifier("room-status")
             }
-            .buttonStyle(.plain)
-            .help("Select the lights that changed to see what changed and put them back")
-            .accessibilityHint("Selects the lights that changed")
-        } else {
-            RoomCanvasStatusBadge(status: status, compact: true)
+            if let responding = summary.respondingText {
+                Text(responding)
+                    .font(.polarUI(12))
+                    .foregroundStyle(Polar.meter)
+                    .accessibilityIdentifier("room-responding")
+            }
         }
     }
 
     private var headerActions: some View {
-        HStack(spacing: 8) {
-            Button {
-                session.showingLooks = true
-            } label: {
-                Label("Looks", systemImage: "swatchpalette")
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .help("Looks (⌘L)")
-            Button {
-                session.showingLive = true
-            } label: {
-                Label("Live", systemImage: "waveform")
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .help("Live (⇧⌘L)")
-            Button {
-                manager.scan()
-            } label: {
-                if manager.isScanning {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Label("Find", systemImage: "arrow.clockwise")
-                }
-            }
-            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-            .disabled(manager.isScanning)
-            .help(manager.isScanning ? manager.scanPhase : "Find fixtures on the local network (⌘R)")
-        }
+        HStack(spacing: 8) { roomTools }
     }
 
-    private var canvasColumn: some View {
-        VStack(spacing: 0) {
-            if lights.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "lightbulb.slash")
-                        .font(.system(size: 34, weight: .light))
-                    Text("No fixtures placed")
-                        .font(LumenType.display(size: 22, weight: .bold))
-                    Text("Use Add or repair room to find and place fixtures.")
-                        .foregroundStyle(Lumen.meter)
-                    Button("Add or repair") { session.showingAddOrRepair = true }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Lumen.ember)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(30)
-            } else {
-                if isOffline {
-                    OfflineBanner(roomName: currentRoom.name)
-                        .padding([.horizontal, .top], 18)
-                } else {
-                    NeedsAttentionStrip(lights: lights, openSetup: { session.showingAddOrRepair = true })
-                        .padding([.horizontal, .top], 18)
-                }
-                selectionBar
-                    .padding([.horizontal, .top], 18)
-                DirectionARoomField(
-                    room: currentRoom,
-                    lights: lights,
-                    selection: selection,
-                    openLight: { session.editorDeviceID = $0 }
-                )
-                .padding(18)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Lumen.canvas)
-    }
-
-    /// Bulk selection: the count, then All, None and Invert, so changing
-    /// which lights the controls act on never means clicking orbs one by one.
-    private var selectionBar: some View {
-        let available = lights.map(\.id)
-        let selectedCount = available.filter { session.selectedFixtureIDs.contains($0) }.count
-        return HStack(spacing: 8) {
-            Text(selectedCount == 0
-                 ? "No lights selected"
-                 : "\(selectedCount) of \(available.count) selected")
-                .font(.polarMono(12))
-                .foregroundStyle(Polar.meter)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .accessibilityAddTraits(.updatesFrequently)
-            Spacer(minLength: 8)
-            Button("All") {
-                session.selectedFixtureIDs = Set(available)
-            }
-            .disabled(selectedCount == available.count)
-            .help("Select every light in \(currentRoom.name)")
-            Button("None") {
-                session.selectedFixtureIDs = []
-            }
-            // A selection whose lights all left the room is kept on purpose
-            // (see RoomWorkspaceSelection.reconciled); None still clears it.
-            .disabled(session.selectedFixtureIDs.isEmpty)
-            .help("Deselect every light")
-            Button("Invert") {
-                session.selectedFixtureIDs = RoomWorkspaceSelection.inverted(
-                    selected: session.selectedFixtureIDs,
-                    available: available
-                )
-            }
-            .help("Select the lights that are not selected, and deselect the rest")
+    @ViewBuilder
+    private var roomTools: some View {
+        Button {
+            session.present(.looks)
+        } label: {
+            Label("Looks", systemImage: "swatchpalette")
         }
         .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .desktopHelp("Looks (⌘L)")
+        Button {
+            session.present(.live)
+        } label: {
+            Label("Live", systemImage: "waveform")
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .desktopHelp("Live (⇧⌘L)")
+        Button {
+            manager.findLights()
+        } label: {
+            if manager.isScanning {
+                ProgressView().controlSize(.small)
+            } else {
+                Label("Find", systemImage: "arrow.clockwise")
+            }
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .disabled(manager.isScanning)
+        .desktopHelp(manager.isScanning ? manager.scanPhase : "Find lights on the local network (⌘R)")
+        .accessibilityLabel(manager.isScanning ? "Looking for lights" : "Find lights")
+    }
+
+    // MARK: Room content
+
+    private var emptyRoom: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "lightbulb.slash")
+                .font(.system(size: 34, weight: .light))
+                .accessibilityHidden(true)
+            Text("No lights in \(currentRoom.name)")
+                .font(LumenType.display(size: 22, weight: .bold))
+                .multilineTextAlignment(.center)
+            Text("Add lights to find them on your network and place them here.")
+                .foregroundStyle(Lumen.meter)
+                .multilineTextAlignment(.center)
+            Button("Add lights") { session.present(.addLights) }
+                .buttonStyle(PolarButtonStyle(kind: .prominent))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(30)
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        let changed = Set(lights.map(\.id).filter { manager.externalChanges[$0] != nil })
+        VStack(spacing: 10) {
+            RoomLiveBar(room: currentRoom, openControls: { session.present(.live) })
+            if isOffline {
+                OfflineBanner(room: currentRoom)
+            } else {
+                NeedsAttentionStrip(lights: lights, openSetup: { session.present(.addLights) })
+            }
+            // The desktop shows this beside the selection it belongs to.
+            if Self.isTouch, !changed.isEmpty { ExternalChangeNotice(deviceIDs: changed) }
+        }
+    }
+
+    private var field: some View {
+        DirectionARoomField(
+            room: currentRoom,
+            lights: lights,
+            missing: missing,
+            selection: selection,
+            tapLight: tap,
+            openLight: { session.openLightPage($0) },
+            allowsArranging: !Self.isTouch || session.isArranging
+        )
+    }
+
+    /// The first tap aims the controls at a light; a second tap on it opens
+    /// its page.
+    private func tap(_ id: String) {
+        if Self.isTouch, !session.isSelecting, session.target == .lights([id]) {
+            session.openLightPage(id)
+        } else {
+            session.tapLight(id, focuses: Self.isTouch)
+        }
+    }
+
+    private var shelf: some View {
+        LookShelf(
+            room: currentRoom,
+            target: session.target,
+            targetTitle: targetTitle,
+            compose: { session.present(.composer) },
+            targetWholeRoom: { session.targetWholeRoom() }
+        )
+    }
+
+    private func inspector(showsPrimaryControls: Bool) -> some View {
+        RoomSelectionInspector(
+            room: currentRoom,
+            targets: targets,
+            title: targetTitle,
+            showsPrimaryControls: showsPrimaryControls,
+            compose: { session.present(.composer) },
+            edit: { session.openLightPage($0) }
+        )
+        .id(targetKey)
+    }
+
+    // MARK: Selection bar
+
+    /// Who the controls act on, and the ways to change that.
+    private var selectionBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                selectionLabel
+                Spacer(minLength: 8)
+                selectionActions
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                selectionLabel
+                PolarFlow { selectionActions }
+            }
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Selection")
     }
 
-    private func lightChecklist(scrolls: Bool) -> some View {
-        RoomLightChecklist(
-            lights: lights,
-            selection: selection,
-            scrolls: scrolls
-        )
+    private var selectionLabel: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(targetTitle)
+                .font(.polarUI(13, weight: .semibold))
+                .foregroundStyle(Polar.chalk)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.updatesFrequently)
+            if session.isArranging, Self.isTouch {
+                Text("Drag lights to where they are. Scrolling is paused.")
+                    .font(.polarUI(12))
+                    .foregroundStyle(Polar.meter)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var selectionActions: some View {
+        if Self.isTouch, session.isArranging {
+            Button("Done arranging") { session.isArranging = false }
+        } else if Self.isTouch, !session.isSelecting {
+            if session.target != .wholeRoom {
+                Button("Whole room") { session.targetWholeRoom() }
+                    .accessibilityIdentifier("target-whole-room")
+            }
+            Button("Select") { session.beginSelecting() }
+                .accessibilityHint("Then tap several lights to control them together")
+                .accessibilityIdentifier("begin-select")
+            Button("Arrange") { session.isArranging = true }
+                .accessibilityHint("Then drag lights to where they are in the room")
+        } else {
+            Button("All") { session.selectAll() }
+                .disabled(targets.count == lights.count)
+                .help("Select every light in \(currentRoom.name)")
+            Button("None") { session.selectNone() }
+                // A selection whose lights all left the room is kept on purpose
+                // (see RoomWorkspaceSelection.reconciled); None still clears it.
+                .disabled(session.selectedFixtureIDs.isEmpty)
+                .help("Deselect every light")
+            Button("Invert") { session.invertSelection() }
+                .help("Select the lights that are not selected, and deselect the rest")
+            if Self.isTouch {
+                Button("Done") { session.endSelecting() }
+                    .accessibilityLabel("Done selecting")
+            }
+        }
     }
 
     /// Every light in the room has stopped answering, which on a LAN-only
@@ -1071,39 +1230,26 @@ private struct RoomCanvasWorkspace: View {
     private var isOffline: Bool {
         !manager.isDemoMode && lights.count > 1 && lights.allSatisfy(\.isStale)
     }
-
-    private var selectionInspector: some View {
-        let targets = lights.filter { session.selectedFixtureIDs.contains($0.id) }
-        return RoomSelectionInspector(
-            room: currentRoom,
-            targets: targets,
-            compose: { session.showingComposer = true },
-            edit: { session.editorDeviceID = $0 }
-        )
-        .id(targets.map(\.id).sorted().joined(separator: "|"))
-    }
-
-    private func reconcileSelection(forceAll: Bool = false) {
-        let available = lights.map(\.id)
-        if forceAll {
-            session.selectedFixtureIDs = Set(available)
-        } else {
-            session.selectedFixtureIDs = RoomWorkspaceSelection.reconciled(
-                selected: session.selectedFixtureIDs,
-                available: available
-            )
-        }
-    }
 }
 
 struct DirectionARoomField: View {
     @EnvironmentObject private var manager: LightManager
     let room: Room
     let lights: [LightDevice]
+    /// Saved lights not found yet, drawn in their places.
+    var missing: [MissingFixture] = []
     @Binding var selection: Set<String>
+    /// One tap on a light. Nil toggles it in the selection.
+    var tapLight: ((String) -> Void)? = nil
     /// Opens a light's page (double-click on its orb). Nil where the field
     /// is only a picker, as in Add lights.
     var openLight: ((String) -> Void)? = nil
+    /// Whether dragging an orb moves it. Off, a drag that starts on one
+    /// scrolls the page like any other.
+    var allowsArranging = true
+    /// Where a moved light is recorded. Nil saves it to the room; Add lights
+    /// stages it instead.
+    var moveLight: ((String, PlanAnchor) -> Void)? = nil
     @State private var dragOffsets: [String: CGSize] = [:]
     /// The drag-box in progress, in the field's coordinate space.
     @State private var marqueeStart: CGPoint? = nil
@@ -1120,6 +1266,9 @@ struct DirectionARoomField: View {
             let condensed = compactWidth || geometry.size.height < 420
             let horizontalInset: CGFloat = compactWidth ? 34 : 54
             let verticalInset: CGFloat = condensed ? 42 : 46
+            // Names stop fitting well before orbs do; the list below has them.
+            let dense = compactWidth && Self.isDense(labels(size: geometry.size, horizontalInset: horizontalInset,
+                                                            verticalInset: verticalInset))
             ZStack {
                 stageFloor(size: geometry.size, horizontalInset: horizontalInset,
                            verticalInset: verticalInset, compact: compactWidth, condensed: condensed)
@@ -1134,48 +1283,50 @@ struct DirectionARoomField: View {
                 roomDetails
                     .allowsHitTesting(false)
 
-                ForEach(lights.indices, id: \.self) { index in
-                    let light = lights[index]
-                    let anchor = canvasAnchor(for: light, index: index)
+                ForEach(missing) { fixture in
+                    MissingFixtureNode(fixture: fixture, dense: dense)
+                        .frame(width: dense ? 44 : 96, height: Self.nodeHeight(condensed: condensed, dense: dense))
+                        .position(point(for: room.anchor(for: fixture.id), size: geometry.size,
+                                        horizontalInset: horizontalInset, verticalInset: verticalInset))
+                }
+
+                ForEach(lights) { light in
+                    let anchor = room.anchor(for: light.id)
                     let offset = dragOffsets[light.id] ?? .zero
-                    let center = nodeCenter(for: light, index: index, size: geometry.size,
-                                            horizontalInset: horizontalInset, verticalInset: verticalInset)
+                    let center = point(for: anchor, size: geometry.size,
+                                       horizontalInset: horizontalInset, verticalInset: verticalInset)
                     FixtureCanvasNode(
                         light: light,
                         segmentProfile: manager.segmentProfile(for: light),
                         activeSegmentState: manager.activeSegmentState(for: light.id),
                         selected: selection.contains(light.id),
-                        status: RoomCanvasStatus.resolve([light], manager: manager),
+                        status: RoomCanvasStatus.resolve(light, manager: manager),
                         statusDetail: manager.externalChanges[light.id]?.differenceSummary,
                         compact: compactWidth,
                         condensed: condensed,
+                        dense: dense,
                         silhouette: LightPageModel.resolve(light).silhouette,
-                        select: { toggle(light.id) },
+                        select: { if let tapLight { tapLight(light.id) } else { toggle(light.id) } },
                         open: openLight.map { handler -> () -> Void in { handler(light.id) } }
                     )
-                    .frame(width: nodeWidth(for: light, compact: compactWidth),
-                           height: Self.nodeHeight(condensed: condensed))
+                    .frame(width: dense ? 44 : nodeWidth(for: light, compact: compactWidth),
+                           height: Self.nodeHeight(condensed: condensed, dense: dense))
                     .position(x: center.x + offset.width, y: center.y + offset.height)
-                    .gesture(
-                        DragGesture(minimumDistance: 8)
-                            .onChanged { value in dragOffsets[light.id] = value.translation }
-                            .onEnded { value in
-                                let x = anchor.x + Double(
-                                    value.translation.width
-                                        / max(1, geometry.size.width - horizontalInset * 2)
-                                )
-                                let y = anchor.y + Double(
-                                    value.translation.height
-                                        / max(1, geometry.size.height - verticalInset * 2)
-                                )
-                                manager.setPlanAnchor(PlanAnchor(x: x, y: y), for: light.id, in: room.id)
-                                dragOffsets[light.id] = nil
-                            }
-                    )
-                    .accessibilityAction(named: "Move left") { move(light, index: index, dx: -0.08, dy: 0) }
-                    .accessibilityAction(named: "Move right") { move(light, index: index, dx: 0.08, dy: 0) }
-                    .accessibilityAction(named: "Move up") { move(light, index: index, dx: 0, dy: -0.08) }
-                    .accessibilityAction(named: "Move down") { move(light, index: index, dx: 0, dy: 0.08) }
+                    .modifier(ArrangeGesture(
+                        isEnabled: allowsArranging,
+                        onChanged: { dragOffsets[light.id] = $0 },
+                        onEnded: { translation in
+                            let x = anchor.x + Double(translation.width / max(1, geometry.size.width - horizontalInset * 2))
+                            let y = anchor.y + Double(translation.height / max(1, geometry.size.height - verticalInset * 2))
+                            commitMove(light.id, to: PlanAnchor(x: x, y: y))
+                            dragOffsets[light.id] = nil
+                        }
+                    ))
+                    // Moving a light never needs the drag.
+                    .accessibilityAction(named: "Move left") { move(light, dx: -0.08, dy: 0) }
+                    .accessibilityAction(named: "Move right") { move(light, dx: 0.08, dy: 0) }
+                    .accessibilityAction(named: "Move up") { move(light, dx: 0, dy: -0.08) }
+                    .accessibilityAction(named: "Move down") { move(light, dx: 0, dy: 0.08) }
                 }
 
                 if let box = marqueeBox {
@@ -1242,9 +1393,9 @@ struct DirectionARoomField: View {
                                         compact: Bool, condensed: Bool) {
         guard let box = marqueeBox else { return }
         var targets: [String: CGRect] = [:]
-        for (index, light) in lights.enumerated() {
-            let center = nodeCenter(for: light, index: index, size: size,
-                                    horizontalInset: horizontalInset, verticalInset: verticalInset)
+        for light in lights {
+            let center = point(for: room.anchor(for: light.id), size: size,
+                               horizontalInset: horizontalInset, verticalInset: verticalInset)
             // The node's frame, trimmed at the sides to roughly where the orb
             // and its name are drawn, since the frame is wider than its label.
             let width = nodeWidth(for: light, compact: compact) * 0.75
@@ -1262,13 +1413,56 @@ struct DirectionARoomField: View {
         if caught != selection { selection = caught }
     }
 
-    private static func nodeHeight(condensed: Bool) -> CGFloat { condensed ? 92 : 118 }
+    /// A light's words on a compact stage: its name, and its output below.
+    struct NodeLabel {
+        var center: CGPoint
+        var name: String
+        var output: String
+        var maxWidth: CGFloat = 72
+    }
 
-    /// Where a light's node is drawn, before any drag in progress.
-    private func nodeCenter(for light: LightDevice, index: Int, size: CGSize,
-                            horizontalInset: CGFloat, verticalInset: CGFloat) -> CGPoint {
-        let anchor = canvasAnchor(for: light, index: index)
-        return CGPoint(
+    private func labels(size: CGSize, horizontalInset: CGFloat, verticalInset: CGFloat) -> [NodeLabel] {
+        func center(_ id: String) -> CGPoint {
+            point(for: room.anchor(for: id), size: size, horizontalInset: horizontalInset, verticalInset: verticalInset)
+        }
+        return lights.map {
+            NodeLabel(center: center($0.id), name: $0.label, output: $0.isStale ? "No answer" : "100%",
+                      maxWidth: nodeWidth(for: $0, compact: true))
+        } + missing.map { NodeLabel(center: center($0.id), name: $0.name, output: "Not found", maxWidth: 96) }
+    }
+
+    /// Whether some light's words would land on another's words or orb where
+    /// they stand, so every light is drawn as a plain 44-point orb. Widths are
+    /// estimates from the two fonts, and the heights are the node's own.
+    static func isDense(_ labels: [NodeLabel]) -> Bool {
+        guard labels.count <= 8 else { return true }
+        let orb = CGRect(x: -15, y: -33, width: 30, height: 30)
+        func words(_ label: NodeLabel) -> [CGRect] {
+            [(label.name, 6.6, 10.0, 17.0), (label.output, 7.2, 28.0, 15.0)].map { text, perCharacter, top, height in
+                let width = min(CGFloat(text.count) * perCharacter, label.maxWidth - 8)
+                return CGRect(x: -width / 2, y: top, width: width, height: height)
+                    .offsetBy(dx: label.center.x, dy: label.center.y)
+                    // Touching is fine; sitting on it is not.
+                    .insetBy(dx: 2, dy: 1)
+            }
+        }
+        for (index, label) in labels.enumerated() {
+            for (other, neighbour) in labels.enumerated() where other != index {
+                let inTheWay = words(neighbour) + [orb.offsetBy(dx: neighbour.center.x, dy: neighbour.center.y)]
+                if words(label).contains(where: { word in inTheWay.contains { word.intersects($0) } }) { return true }
+            }
+        }
+        return false
+    }
+
+    private static func nodeHeight(condensed: Bool, dense: Bool = false) -> CGFloat {
+        dense ? 44 : (condensed ? 92 : 118)
+    }
+
+    /// Where an anchor falls on the stage, before any drag in progress.
+    private func point(for anchor: PlanAnchor, size: CGSize,
+                       horizontalInset: CGFloat, verticalInset: CGFloat) -> CGPoint {
+        CGPoint(
             x: horizontalInset + (size.width - horizontalInset * 2) * anchor.x,
             y: verticalInset + (size.height - verticalInset * 2) * anchor.y
         )
@@ -1277,10 +1471,9 @@ struct DirectionARoomField: View {
     private func spatialFieldWash(in size: CGSize, horizontalInset: CGFloat, verticalInset: CGFloat) -> some View {
         let radius = max(110, min(size.width, size.height) * 0.56)
         return ZStack {
-            ForEach(lights.indices, id: \.self) { index in
-                let light = lights[index]
+            ForEach(lights) { light in
                 if light.isOn && !light.isStale {
-                    let anchor = canvasAnchor(for: light, index: index)
+                    let anchor = room.anchor(for: light.id)
                     let offset = dragOffsets[light.id] ?? .zero
                     let center = CGPoint(
                         x: horizontalInset + (size.width - horizontalInset * 2) * anchor.x + offset.width,
@@ -1390,16 +1583,69 @@ struct DirectionARoomField: View {
         else { selection.insert(id) }
     }
 
-    private func canvasAnchor(for light: LightDevice, index: Int) -> PlanAnchor {
-        if let stored = room.fixtureAnchors[light.id] { return stored }
-        let defaults = PlanLayout.defaultAnchors(count: lights.count)
-        return defaults.indices.contains(index) ? defaults[index] : PlanAnchor(x: 0.5, y: 0.5)
+    private func move(_ light: LightDevice, dx: Double, dy: Double) {
+        let anchor = room.anchor(for: light.id)
+        commitMove(light.id, to: PlanAnchor(x: anchor.x + dx, y: anchor.y + dy))
     }
 
-    private func move(_ light: LightDevice, index: Int, dx: Double, dy: Double) {
-        let anchor = canvasAnchor(for: light, index: index)
-        manager.setPlanAnchor(PlanAnchor(x: anchor.x + dx, y: anchor.y + dy),
-                              for: light.id, in: room.id)
+    private func commitMove(_ id: String, to anchor: PlanAnchor) {
+        if let moveLight { moveLight(id, anchor) } else { manager.setPlanAnchor(anchor, for: id, in: room.id) }
+    }
+}
+
+/// Drag-to-move, attached only while arranging. A recogniser that is merely
+/// ignored would still compete with the scroll view for the touch.
+private struct ArrangeGesture: ViewModifier {
+    let isEnabled: Bool
+    let onChanged: (CGSize) -> Void
+    let onEnded: (CGSize) -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.highPriorityGesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { onChanged($0.translation) }
+                    .onEnded { onEnded($0.translation) }
+            )
+        } else {
+            content
+        }
+    }
+}
+
+/// A saved light that has not been found: its name and place, and no claim
+/// about whether it is lit.
+private struct MissingFixtureNode: View {
+    let fixture: MissingFixture
+    let dense: Bool
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Circle()
+                .strokeBorder(Polar.meter.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                .overlay {
+                    Image(systemName: fixture.isStillLooking ? "magnifyingglass" : "questionmark")
+                        .font(.polarUI(12, weight: .semibold))
+                        .foregroundStyle(Polar.meter)
+                }
+                .frame(width: 32, height: 32)
+            if !dense {
+                Text(fixture.name)
+                    .font(.polarUI(12, weight: .semibold))
+                    .foregroundStyle(Polar.meter)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.8)
+                Text(fixture.isStillLooking ? "Looking" : "Not found")
+                    .font(.polarMono(12))
+                    .foregroundStyle(fixture.status.color)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(fixture.name)
+        .accessibilityValue(fixture.detail())
     }
 }
 
@@ -1413,11 +1659,13 @@ private struct FixtureCanvasNode: View {
     var statusDetail: String? = nil
     let compact: Bool
     let condensed: Bool
+    /// Orb only: too many lights for names to fit.
+    var dense = false
     var silhouette: OrbSilhouette = .bulb
     let select: () -> Void
     var open: (() -> Void)? = nil
 
-    private var orbSize: CGFloat { compact ? 30 : (condensed ? 34 : 42) }
+    private var orbSize: CGFloat { dense ? 26 : (compact ? 30 : (condensed ? 34 : 42)) }
 
     var body: some View {
         VStack(spacing: 4) {
@@ -1434,28 +1682,36 @@ private struct FixtureCanvasNode: View {
                         .offset(x: 4, y: -4)
                 }
             }
-            .frame(height: orbSize + 18)
-            segmentBadge
-            Text(light.label)
-                .font(.polarUI(compact ? 12 : 13, weight: .semibold))
-                .foregroundStyle(Polar.chalk)
-                .lineLimit(compact ? 2 : 1)
-                .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.82)
-                .shadow(color: Polar.stage, radius: 3)
-            Text(light.isOn ? status.title : "Off · \(status.title)")
-                .font(.polarMono(12, weight: .medium))
-                .foregroundStyle(light.isOn ? status.color : Polar.meter)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            .frame(height: orbSize + (dense ? 10 : 18))
+            if !dense {
+                segmentBadge
+                Text(light.label)
+                    .font(.polarUI(compact ? 12 : 13, weight: .semibold))
+                    .foregroundStyle(Polar.chalk)
+                    .lineLimit(compact ? 2 : 1)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.82)
+                    .shadow(color: Polar.stage, radius: 3)
+                // The badge on the orb carries the status; this is the output.
+                Text(outputText)
+                    .font(.polarMono(12, weight: .medium))
+                    .foregroundStyle(Polar.meter)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
         }
+        // The stage is a fixed drawing; the list and controls carry the same
+        // words at any text size.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 4)
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+        #if os(macOS)
         .onTapGesture(count: 2) { open?() }
+        #endif
         .onTapGesture(count: 1, perform: select)
-        .help(helpText)
+        .desktopHelp(helpText)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(light.label)
@@ -1463,6 +1719,11 @@ private struct FixtureCanvasNode: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction(.default, select)
         .accessibilityAction(named: "Open light page") { open?() }
+        .accessibilityIdentifier("orb-\(light.label)")
+    }
+
+    private var outputText: String {
+        light.isStale ? "No answer" : (light.isOn ? "\(Int((light.brightness * 100).rounded()))%" : "Off")
     }
 
     /// The status as VoiceOver reads it, with what changed when it applies.
@@ -1508,19 +1769,29 @@ private struct FixtureCanvasNode: View {
 
 }
 
-/// The room's lights by name, each with a checkbox, so a light can be picked
-/// without finding its orb. It sits outside `RoomSelectionInspector`, which is
-/// rebuilt whenever the selection changes; inside it, every tick would throw
-/// the list's scroll position away.
-private struct RoomLightChecklist: View {
+/// The room's lights by name, so a light can be picked without finding its
+/// orb. It sits outside `RoomSelectionInspector`, which is rebuilt whenever
+/// the selection changes; inside it, every tick would throw the list's scroll
+/// position away.
+private struct RoomLightList: View {
+    enum Style {
+        /// Desktop: a checkbox adds and removes the light.
+        case checklist
+        /// Touch: a tap aims the controls at one light, and Select mode turns
+        /// the same rows into a checklist.
+        case focus
+    }
+
     let lights: [LightDevice]
-    @Binding var selection: Set<String>
+    let missing: [MissingFixture]
+    @ObservedObject var session: RoomCanvasSessionStore
+    let style: Style
     /// In the wide layout the list scrolls within a capped height; in the
     /// narrow one it lies inside the page's own scroll view.
     let scrolls: Bool
 
-    private static let rowHeight: CGFloat = 32
     private static let maximumListHeight: CGFloat = 232
+    private var rowHeight: CGFloat { max(32, PolarTouch.minimum) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1528,7 +1799,7 @@ private struct RoomLightChecklist: View {
                 .padding(.horizontal, 18)
             if scrolls {
                 ScrollView { rows }
-                    .frame(height: min(CGFloat(lights.count) * Self.rowHeight, Self.maximumListHeight))
+                    .frame(height: min(CGFloat(lights.count + missing.count) * rowHeight, Self.maximumListHeight))
             } else {
                 rows
             }
@@ -1542,59 +1813,102 @@ private struct RoomLightChecklist: View {
     private var rows: some View {
         VStack(spacing: 0) {
             ForEach(lights) { light in
-                RoomLightChecklistRow(
+                RoomLightRow(
                     light: light,
-                    isSelected: Binding(
-                        get: { selection.contains(light.id) },
-                        set: { included in
-                            if included { selection.insert(light.id) } else { selection.remove(light.id) }
-                        }
-                    )
+                    isSelected: session.selectedFixtureIDs.contains(light.id),
+                    // The untouched whole-room default isn't a row of ticks.
+                    showsCheckbox: style == .checklist || session.isSelecting,
+                    marksFocus: style == .checklist || session.target != .wholeRoom,
+                    tap: { session.tapLight(light.id, focuses: style == .focus) },
+                    open: { session.openLightPage(light.id) }
                 )
-                .frame(height: Self.rowHeight)
+                .frame(minHeight: rowHeight)
+            }
+            ForEach(missing) { fixture in
+                HStack(spacing: 10) {
+                    Image(systemName: fixture.isStillLooking ? "magnifyingglass" : "questionmark.circle")
+                        .foregroundStyle(fixture.status.color)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(fixture.name).font(.polarUI(13)).foregroundStyle(Polar.chalk)
+                        Text(fixture.detail()).font(.polarUI(12)).foregroundStyle(Polar.meter)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(minHeight: rowHeight)
+                .accessibilityElement(children: .combine)
             }
         }
         .padding(.horizontal, 12)
     }
 }
 
-private struct RoomLightChecklistRow: View {
+private struct RoomLightRow: View {
     @ObservedObject var light: LightDevice
-    @Binding var isSelected: Bool
+    let isSelected: Bool
+    let showsCheckbox: Bool
+    let marksFocus: Bool
+    let tap: () -> Void
+    let open: () -> Void
+
+    private var output: String {
+        light.isStale ? "Not answering" : (light.isOn ? "\(Int((light.brightness * 100).rounded()))%" : "Off")
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            PolarCheckbox(isOn: $isSelected, label: light.label)
-            Circle()
-                .fill(light.isOn && !light.isStale ? light.color : Polar.raised)
-                .overlay(Circle().stroke(Polar.rule, lineWidth: 1))
-                .frame(width: 10, height: 10)
-                .accessibilityHidden(true)
-            Text(light.label)
-                .font(LumenType.body(size: 13, weight: isSelected ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 6)
-            Text(light.isStale ? "Not answering" : (light.isOn ? "\(Int(light.brightness * 100))%" : "Off"))
-                .font(.polarMono(11))
-                .foregroundStyle(Polar.meter)
-                .lineLimit(1)
+            Button(action: tap) {
+                HStack(spacing: 10) {
+                    if showsCheckbox { PolarCheckmark(isOn: isSelected) }
+                    Circle()
+                        .fill(light.isOn && !light.isStale ? light.color : Polar.raised)
+                        .overlay(Circle().stroke(Polar.rule, lineWidth: 1))
+                        .frame(width: 10, height: 10)
+                    Text(light.label)
+                        .font(LumenType.body(size: 13, weight: isSelected && marksFocus ? .semibold : .regular))
+                        .foregroundStyle(Polar.chalk)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 6)
+                    Text(output)
+                        .font(.polarMono(12))
+                        .foregroundStyle(Polar.meter)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(isSelected && marksFocus ? .isSelected : [])
+            .accessibilityLabel(light.label)
+            .accessibilityValue(output)
+            .accessibilityHint(showsCheckbox ? "Adds or removes this light" : "Aims the controls at just this light")
+            .accessibilityAction(.default, tap)
+            .accessibilityAction(named: "Open light page", open)
+            .accessibilityIdentifier("light-row-\(light.label)")
+            #if os(iOS)
+            if !showsCheckbox {
+                Button(action: open) {
+                    Image(systemName: "chevron.right")
+                        .font(.polarUI(13, weight: .semibold))
+                        .foregroundStyle(Polar.meter)
+                        .lumenInteractiveTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open \(light.label)\u{2019}s page")
+            }
+            #endif
         }
-        .padding(.horizontal, 6)
-        .frame(maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? Lumen.ember.opacity(0.10) : Color.clear)
+                .fill(isSelected && marksFocus ? Lumen.ember.opacity(0.10) : Color.clear)
         )
-        // The whole row toggles, not only the 18-point box.
-        .contentShape(Rectangle())
-        .onTapGesture { isSelected.toggle() }
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityLabel(light.label)
-        .accessibilityValue(isSelected ? "Selected" : "Not selected")
-        .accessibilityAction(.default) { isSelected.toggle() }
     }
 }
 
@@ -1602,127 +1916,99 @@ private struct RoomSelectionInspector: View {
     @EnvironmentObject private var manager: LightManager
     let room: Room
     let targets: [LightDevice]
+    /// Who this acts on, in the same words as everywhere else in the room.
+    let title: String
+    /// Power and brightness, unless they are pinned below the page.
+    let showsPrimaryControls: Bool
     let compose: () -> Void
     let edit: (String) -> Void
     @StateObject private var output: RoomOutputState
     @State private var renamingFixtureID: String? = nil
     @State private var renamedFixtureName: String = ""
 
-    init(room: Room, targets: [LightDevice], compose: @escaping () -> Void,
-         edit: @escaping (String) -> Void) {
+    init(room: Room, targets: [LightDevice], title: String, showsPrimaryControls: Bool,
+         compose: @escaping () -> Void, edit: @escaping (String) -> Void) {
         self.room = room
         self.targets = targets
+        self.title = title
+        self.showsPrimaryControls = showsPrimaryControls
         self.compose = compose
         self.edit = edit
         _output = StateObject(wrappedValue: RoomOutputState(lights: targets))
     }
 
     private var ids: Set<String> { Set(targets.map(\.id)) }
-    private var averageBrightness: Double { RoomOutputState.level(of: targets) }
     private var averageKelvin: Double { RoomOutputState.kelvin(of: targets) }
-    private var brightnessValueLabel: String {
-        let value = "\(Int(averageBrightness * 100))%"
-        return RoomOutputState.hasMixedBrightness(targets) ? "Mixed · \(value) average" : value
-    }
-    private var kelvinValueLabel: String {
-        let value = "\(Int(averageKelvin)) K"
-        return RoomOutputState.hasMixedKelvin(targets) ? "Mixed · \(value) average" : value
+    private var temperature: LightTemperature.Shared {
+        LightTemperature.shared(by: targets.map { ($0.label, $0.temperatureRange) })
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("Selection")
-                        .font(LumenType.instrumentLabel(size: 10))
-                        .tracking(1.2)
-                        .foregroundStyle(Lumen.meter)
-                    Text(selectionTitle)
-                        .font(LumenType.display(size: 23, weight: .bold))
-                    RoomCanvasStatusBadge(
-                        status: RoomCanvasStatus.resolve(targets, manager: manager),
-                        compact: true
-                    )
-                }
-
-                if targets.isEmpty {
-                    Text("Select one or more fixtures on the canvas to control them.")
-                        .font(LumenType.body(size: 13))
-                        .foregroundStyle(Lumen.meter)
-                } else {
-                    ExternalChangeNotice(deviceIDs: ids)
-
-                    HStack(spacing: 9) {
-                        Button("On") { manager.setPower(deviceIDs: ids, on: true) }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Lumen.ember)
-                        Button("Off") { manager.setPower(deviceIDs: ids, on: false) }
-                            .buttonStyle(.bordered)
-                    }
-
-                    inspectorSlider(
-                        title: "Brightness",
-                        value: Binding(
-                            get: { averageBrightness },
-                            set: { manager.setBrightness(deviceIDs: ids, value: $0) }
-                        ),
-                        range: 0.01...1,
-                        valueLabel: brightnessValueLabel
-                    )
-
-                    inspectorSlider(
-                        title: "White point",
-                        value: Binding(
-                            get: { averageKelvin },
-                            set: { manager.setKelvin(deviceIDs: ids, kelvin: Int($0)) }
-                        ),
-                        range: 2500...9000,
-                        step: 100,
-                        valueLabel: kelvinValueLabel
-                    )
-
-                    HStack {
-                        Text("Output colour")
-                            .font(LumenType.body(size: 13, weight: .semibold))
-                        Spacer()
-                        ColorPicker("Output colour", selection: Binding(
-                            get: { targets.first?.color ?? .white },
-                            set: { manager.setColor(deviceIDs: ids, color: $0) }
-                        ), supportsOpacity: false)
-                        .polarColorWell(targets.first?.color ?? .white, width: 44, height: 24)
-                        .accessibilityLabel("Output colour")
-                    }
-
-                    if targets.count == 1, let device = targets.first {
-                        Button { edit(device.id) } label: {
-                            Label(hasSpatialEditor(device) ? "Open light page · \(capabilityObject(device))" : "Open light page",
-                                  systemImage: "arrow.up.right.square")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(PolarButtonStyle(kind: .prominent))
-                        .help("Open this light's own page (⌘↩)")
-                    }
-
-                    uplighterZoneControls
-
-                    capabilityDetail
-
-                    Button(action: compose) {
-                        Label("Compose a Look", systemImage: "paintpalette.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Lumen.ember)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 7) {
+                PolarSectionLabel(showsPrimaryControls ? "Controls" : "More controls")
+                Text(title)
+                    .font(LumenType.display(size: 23, weight: .bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if !targets.isEmpty {
+                    RoomCanvasStatusBadge(summary: RoomStatusSummary(lights: targets, manager: manager), compact: true)
                 }
             }
-            .padding(18)
+
+            if targets.isEmpty {
+                Text("Pick one or more lights to control them.")
+                    .font(LumenType.body(size: 13))
+                    .foregroundStyle(Lumen.meter)
+            } else {
+                if showsPrimaryControls {
+                    ExternalChangeNotice(deviceIDs: ids)
+                    RoomPowerButtons(targets: targets, targetName: title)
+                    RoomBrightnessSlider(targets: targets, targetName: title)
+                }
+
+                whitePoint
+
+                HStack {
+                    Text("Output colour")
+                        .font(LumenType.body(size: 13, weight: .semibold))
+                    Spacer()
+                    ColorPicker("Output colour", selection: Binding(
+                        get: { targets.first?.color ?? .white },
+                        set: { manager.setColor(deviceIDs: ids, color: $0) }
+                    ), supportsOpacity: false)
+                    .polarColorWell(targets.first?.color ?? .white, width: 44, height: max(24, PolarTouch.minimum))
+                    .accessibilityLabel("Output colour of \(title)")
+                }
+
+                if targets.count == 1, let device = targets.first {
+                    Button { edit(device.id) } label: {
+                        Label(hasSpatialEditor(device) ? "Open light page \u{00B7} \(capabilityObject(device))" : "Open light page",
+                              systemImage: "arrow.up.right.square")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PolarButtonStyle(kind: .prominent))
+                    .desktopHelp("Open this light\u{2019}s own page (⌘↩)")
+                }
+
+                uplighterZoneControls
+
+                capabilityDetail
+
+                Button(action: compose) {
+                    Label("Compose a Look", systemImage: "paintpalette.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PolarButtonStyle(kind: targets.count == 1 ? .quiet : .prominent))
+                .accessibilityHint("Starts with \(title)")
+            }
         }
-        .background(Lumen.floor.opacity(0.66))
-        .alert("Rename fixture", isPresented: Binding(
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .alert("Rename light", isPresented: Binding(
             get: { renamingFixtureID != nil },
             set: { if !$0 { renamingFixtureID = nil } }
         )) {
-            TextField("Fixture name", text: $renamedFixtureName)
+            TextField("Light name", text: $renamedFixtureName)
             Button("Cancel", role: .cancel) { renamingFixtureID = nil }
             Button("Save") {
                 if let renamingFixtureID {
@@ -1731,37 +2017,44 @@ private struct RoomSelectionInspector: View {
                 renamingFixtureID = nil
             }
         } message: {
-            Text("Leave the field empty to return to the name reported by the fixture.")
+            Text("Leave it empty to use the name the light reports.")
         }
     }
 
-    private var selectionTitle: String {
-        switch targets.count {
-        case 0: return "Nothing selected"
-        case 1: return targets[0].label
-        default: return "\(targets.count) fixtures"
-        }
-    }
-
-    private func inspectorSlider(
-        title: String,
-        value: Binding<Double>,
-        range: ClosedRange<Double>,
-        step: Double? = nil,
-        valueLabel: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+    /// Only white points every selected light can show, with the reason when
+    /// the choice is narrower than one of them alone.
+    private var whitePoint: some View {
+        let shared = temperature
+        return VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(title).font(LumenType.body(size: 13, weight: .semibold))
+                Text("White point").font(LumenType.body(size: 13, weight: .semibold))
                 Spacer()
-                Text(valueLabel).font(LumenType.readout(size: 12))
+                if shared.range != nil {
+                    Text(kelvinValueLabel).font(LumenType.readout(size: 12))
+                }
             }
-            if let step {
-                Slider(value: value, in: range, step: step)
-            } else {
-                Slider(value: value, in: range)
+            .accessibilityHidden(true)
+            if let range = shared.range {
+                Slider(value: Binding(
+                    get: { min(Double(range.upperBound), max(Double(range.lowerBound), averageKelvin)) },
+                    set: { manager.setKelvin(deviceIDs: ids, kelvin: Int($0)) }
+                ), in: Double(range.lowerBound)...Double(range.upperBound), step: 100)
+                .frame(minHeight: PolarTouch.minimum)
+                .accessibilityLabel("White point of \(title)")
+                .accessibilityValue(kelvinValueLabel)
+            }
+            if let note = shared.note {
+                Text(note)
+                    .font(LumenType.body(size: 12))
+                    .foregroundStyle(Lumen.meter)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var kelvinValueLabel: String {
+        let value = LightTemperature.label(Int(averageKelvin))
+        return RoomOutputState.hasMixedKelvin(targets) ? "Mixed \u{00B7} \(value) average" : value
     }
 
     @ViewBuilder
@@ -1796,9 +2089,8 @@ private struct RoomSelectionInspector: View {
                                     next.setPoweredSegments(zones)
                                     manager.applySegments(device, state: next)
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .tint(isCurrent ? Lumen.ember : nil)
+                                .buttonStyle(PolarButtonStyle(kind: isCurrent ? .selected : .quiet, compact: true))
+                                .accessibilityAddTraits(isCurrent ? .isSelected : [])
                             }
                             ForEach(0..<min(profile.zoneNames.count, state.segmentCount), id: \.self) { zone in
                                 let isCurrent = state.poweredSegments == [zone]
@@ -1807,9 +2099,8 @@ private struct RoomSelectionInspector: View {
                                     next.setPoweredSegments([zone])
                                     manager.applySegments(device, state: next)
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .tint(isCurrent ? Lumen.ember : nil)
+                                .buttonStyle(PolarButtonStyle(kind: isCurrent ? .selected : .quiet, compact: true))
+                                .accessibilityAddTraits(isCurrent ? .isSelected : [])
                             }
                         }
                     }
@@ -1825,8 +2116,7 @@ private struct RoomSelectionInspector: View {
                                 next.setPoweredSegments(powered)
                                 manager.applySegments(device, state: next)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                         }
                     }
                 }
@@ -1908,7 +2198,7 @@ private struct RoomSelectionInspector: View {
     private var capabilityDetail: some View {
         if targets.count == 1, let device = targets.first {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Fixture capability")
+                Text("What this light can do")
                     .font(LumenType.instrumentLabel(size: 10))
                     .tracking(1)
                     .foregroundStyle(Lumen.meter)
@@ -1918,12 +2208,11 @@ private struct RoomSelectionInspector: View {
                     .font(LumenType.body(size: 12))
                     .foregroundStyle(Lumen.meter)
                 HStack(spacing: 8) {
-                    Button("Rename fixture") {
+                    Button("Rename light") {
                         renamedFixtureName = device.label
                         renamingFixtureID = device.id
                     }
-                    .buttonStyle(.bordered)
-
+                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                 }
             }
             .padding(12)
@@ -1992,72 +2281,118 @@ struct RoomLookTemplate: Identifiable {
 private struct LookShelf: View {
     @EnvironmentObject private var manager: LightManager
     let room: Room
+    let target: RoomTarget
+    let targetTitle: String
     let compose: () -> Void
+    let targetWholeRoom: () -> Void
     @State private var renamingLookID: UUID? = nil
     @State private var renamedLookName: String = ""
+    @State private var showingHistoryFor: LightingScene? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var ids: Set<String> { Set(room.lightIDs) }
+    /// Everything on the shelf goes to these lights and no others.
+    private var ids: Set<String> { target.deviceIDs(in: manager.devices(in: room).map(\.id)) }
     private var roomLooks: [LightingScene] {
-        manager.scenes.filter { !Set($0.snapshots.keys).isDisjoint(with: ids) }
+        let members = Set(room.lightIDs)
+        return manager.scenes.filter { !Set($0.snapshots.keys).isDisjoint(with: members) }
+    }
+
+    private func shelfHeading(_ ids: Set<String>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Looks")
+                .font(LumenType.display(size: 18, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(ids.isEmpty ? "No lights selected, so nothing here can be applied" : "Applies to \(targetTitle)")
+                .font(LumenType.body(size: 12))
+                .foregroundStyle(Lumen.meter)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("shelf-target")
+            if ids.isEmpty {
+                Button("Use the whole room", action: targetWholeRoom)
+                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+            }
+        }
+    }
+
+    private var composeButton: some View {
+        Button(action: compose) {
+            Label("Compose", systemImage: "paintpalette")
+        }
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .accessibilityIdentifier("compose")
     }
 
     var body: some View {
+        let ids = ids
         VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text("Looks")
-                    .font(LumenType.display(size: 18, weight: .bold))
-                Text("Immediate room compositions")
-                    .font(LumenType.body(size: 11))
-                    .foregroundStyle(Lumen.meter)
-                Spacer()
-                Button(action: compose) {
-                    Label("Compose", systemImage: "paintpalette")
+            // Beside a big button there is no room for a long name.
+            if typeSize.isAccessibilitySize {
+                shelfHeading(ids)
+                composeButton
+            } else {
+                HStack(alignment: .top) {
+                    shelfHeading(ids)
+                    Spacer(minLength: 8)
+                    composeButton
                 }
-                .buttonStyle(.bordered)
             }
+
+            LookPreviewBar(owner: .shelf(roomID: room.id))
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 9) {
-                    Menu {
-                        LightingThemeCategoryMenuContent { theme in
-                            _ = manager.startLookPreview(
-                                theme, deviceIDs: ids, in: .room(room.id), transitionDuration: 1.2
-                            )
-                        }
-                    } label: {
-                        Label("Color themes", systemImage: "swatchpalette")
-                    }
-                    .buttonStyle(RoomLookButtonStyle())
-                    .help("Preview a theme on the room without saving a Look")
-                    ForEach(RoomLookTemplate.everyday) { template in
-                        Button {
-                            guard let theme = LightingCatalog.theme(withID: template.themeID) else { return }
-                            manager.applyTheme(theme, deviceIDs: ids, in: .room(room.id))
+                    Group {
+                        Menu {
+                            LightingThemeCategoryMenuContent { theme in
+                                _ = manager.startLookPreview(
+                                    theme, deviceIDs: ids, in: .room(room.id), transitionDuration: 1.2,
+                                    owner: .shelf(roomID: room.id)
+                                )
+                            }
                         } label: {
-                            Label(template.name, systemImage: template.symbol)
+                            Label("Color themes", systemImage: "swatchpalette")
                         }
                         .buttonStyle(RoomLookButtonStyle())
+                        .help("Preview a theme without saving a Look")
+                        .accessibilityHint("Previews on \(targetTitle). You can keep it or restore the lights.")
+                        ForEach(RoomLookTemplate.everyday) { template in
+                            Button {
+                                guard let theme = LightingCatalog.theme(withID: template.themeID) else { return }
+                                manager.applyTheme(theme, deviceIDs: ids, in: .room(room.id))
+                            } label: {
+                                Label(template.name, systemImage: template.symbol)
+                            }
+                            .buttonStyle(RoomLookButtonStyle())
+                            .accessibilityLabel("Apply \(template.name) to \(targetTitle)")
+                        }
                     }
+                    .disabled(ids.isEmpty)
 
                     ForEach(roomLooks) { look in
-                        Button {
-                            manager.applyLook(look, deviceIDs: ids)
-                        } label: {
-                            HStack(spacing: 8) {
-                                LookMiniPalette(look: look)
-                                Text(look.name).lineLimit(1)
+                        let reached = ids.intersection(look.snapshots.keys).count
+                        HStack(spacing: 0) {
+                            Button {
+                                manager.applyLook(look, deviceIDs: ids)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    LookMiniPalette(look: look)
+                                    Text(look.name).lineLimit(1)
+                                }
                             }
-                        }
-                        .buttonStyle(RoomLookButtonStyle())
-                        .contextMenu {
-                            Button("Rename Look") {
-                                renamedLookName = look.name
-                                renamingLookID = look.id
+                            .buttonStyle(RoomLookButtonStyle())
+                            .disabled(reached == 0)
+                            .accessibilityLabel("Apply \(look.name)")
+                            .accessibilityValue(reached == 0
+                                                ? "Has none of the selected lights"
+                                                : "Changes \(reached) light\(reached == 1 ? "" : "s")")
+                            .contextMenu { lookActions(look) }
+                            #if os(iOS)
+                            // A long press is easy to miss; this isn't.
+                            Menu { lookActions(look) } label: {
+                                Image(systemName: "ellipsis").lumenInteractiveTarget()
                             }
-                            Button("Duplicate Look") { manager.duplicateLook(look.id) }
-                            Button("Delete Look", role: .destructive) {
-                                manager.deleteScene(look.id)
-                            }
+                            .accessibilityLabel("Actions for \(look.name)")
+                            #endif
                         }
                     }
 
@@ -2067,6 +2402,7 @@ private struct LookShelf: View {
                         Label("Save current", systemImage: "plus")
                     }
                     .buttonStyle(RoomLookButtonStyle(emphasized: true))
+                    .accessibilityLabel("Save how \(room.name) looks now")
                 }
             }
         }
@@ -2074,6 +2410,9 @@ private struct LookShelf: View {
         .padding(.vertical, 12)
         .background(Lumen.deck)
         .overlay(alignment: .top) { Rectangle().fill(Lumen.rule).frame(height: 1) }
+        .sheet(item: $showingHistoryFor) { look in
+            LookHistoryView(lookID: look.id).environmentObject(manager)
+        }
         .alert("Rename Look", isPresented: Binding(
             get: { renamingLookID != nil },
             set: { if !$0 { renamingLookID = nil } }
@@ -2090,6 +2429,19 @@ private struct LookShelf: View {
             Text("The new name appears on every room shelf where this Look is available.")
         }
     }
+
+    @ViewBuilder
+    private func lookActions(_ look: LightingScene) -> some View {
+        Button("Rename Look") {
+            renamedLookName = look.name
+            renamingLookID = look.id
+        }
+        Button("Duplicate Look") { manager.duplicateLook(look.id) }
+        if !manager.revisions(for: look.id).isEmpty {
+            Button("Previous versions\u{2026}") { showingHistoryFor = look }
+        }
+        Button("Delete Look", role: .destructive) { manager.deleteScene(look.id) }
+    }
 }
 
 private struct RoomLookButtonStyle: ButtonStyle {
@@ -2100,7 +2452,7 @@ private struct RoomLookButtonStyle: ButtonStyle {
             .font(LumenType.body(size: 12, weight: .semibold))
             .foregroundStyle(emphasized ? Lumen.canvas : Lumen.graphite)
             .padding(.horizontal, 13)
-            .frame(height: 38)
+            .frame(minHeight: max(38, PolarTouch.minimum))
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(emphasized
@@ -2182,13 +2534,15 @@ private struct RoomCanvasCommandToast: View {
                 .foregroundStyle(Lumen.fail)
             Text(message)
                 .font(LumenType.body(size: 12, weight: .semibold))
-                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let undoAction {
                 Button("Undo", action: undoAction)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
             }
-            Button(action: dismiss) { Image(systemName: "xmark") }
+            Button(action: dismiss) {
+                Image(systemName: "xmark").lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
+            }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss")
         }

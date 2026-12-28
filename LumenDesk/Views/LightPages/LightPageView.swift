@@ -15,8 +15,12 @@ import SwiftUI
 struct LightPageView: View {
     @EnvironmentObject private var manager: LightManager
     @ObservedObject var device: LightDevice
+    /// Off where the system's own Back button is showing, on a compact window.
+    var showsBackButton: Bool = true
     /// Opens another light's page (previous / next in the same room).
     var navigate: (String) -> Void = { _ in }
+    /// Opens Add lights, for a controller that has to be paired again.
+    var openSetup: (() -> Void)? = nil
     /// Returns to the Room Stage.
     var close: () -> Void = {}
 
@@ -39,7 +43,7 @@ struct LightPageView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: PolarSpacing.md) {
                     navigationBar
-                    LightPageHeader(device: device, model: model)
+                    LightPageHeader(device: device, model: model, openSetup: openSetup)
                     content(width: geometry.size.width - PolarSpacing.page * 2)
                 }
                 .padding(PolarSpacing.page)
@@ -57,33 +61,59 @@ struct LightPageView: View {
     // MARK: Navigation
 
     private var navigationBar: some View {
+        ViewThatFits(in: .horizontal) {
+            navigationRow(named: true)
+            navigationRow(named: false)
+            navigationRow(named: false).labelStyle(.iconOnly)
+        }
+    }
+
+    /// Leaving, and stepping to the next light. Both only navigate: a draft is
+    /// kept as a draft, and nothing is sent.
+    private func navigationRow(named: Bool) -> some View {
         HStack(spacing: PolarSpacing.xs) {
-            Button(action: close) {
-                Label(room?.name ?? "Room", systemImage: "chevron.left")
-                    .font(.polarUI(13, weight: .semibold))
-                    .foregroundStyle(Polar.accent)
+            if showsBackButton {
+                Button(action: close) {
+                    Label(room?.name ?? "Room", systemImage: "chevron.left")
+                        .font(.polarUI(13, weight: .semibold))
+                        .foregroundStyle(Polar.accent)
+                        .lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("[", modifiers: .command)
+                .desktopHelp("Back to the Room Stage (⌘[ or Esc)")
+                .accessibilityLabel("Back to \(room?.name ?? "the room")")
+                if named {
+                    Text("/").foregroundStyle(Polar.meter)
+                    Text(device.label)
+                        .font(.polarUI(13, weight: .semibold))
+                        .lineLimit(1)
+                }
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut("[", modifiers: .command)
-            .help("Back to the Room Stage (⌘[ or Esc)")
-            Text("/").foregroundStyle(Polar.meter)
-            Text(device.label)
-                .font(.polarUI(13, weight: .semibold))
-                .lineLimit(1)
             Spacer(minLength: PolarSpacing.sm)
             if let previous = roomNeighbours.previous {
                 Button { navigate(previous.id) } label: {
-                    Text("Prev · \(previous.label)").lineLimit(1)
+                    if named {
+                        Text("Prev · \(previous.label)").lineLimit(1)
+                    } else {
+                        Label("Previous", systemImage: "chevron.up")
+                    }
                 }
                 .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .accessibilityLabel("Previous light, \(previous.label)")
             }
             if let next = roomNeighbours.next, next.id != roomNeighbours.previous?.id {
                 Button { navigate(next.id) } label: {
-                    Text("Next · \(next.label)").lineLimit(1)
+                    if named {
+                        Text("Next · \(next.label)").lineLimit(1)
+                    } else {
+                        Label("Next", systemImage: "chevron.down")
+                    }
                 }
                 .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .accessibilityLabel("Next light, \(next.label)")
             }
         }
     }
@@ -141,6 +171,7 @@ struct LightPageHeader: View {
     @EnvironmentObject private var manager: LightManager
     @ObservedObject var device: LightDevice
     let model: LightPageModel
+    var openSetup: (() -> Void)? = nil
 
     private var status: RoomCanvasStatus { RoomCanvasStatus.resolve([device], manager: manager) }
 
@@ -154,18 +185,17 @@ struct LightPageHeader: View {
             HStack(alignment: .top, spacing: PolarSpacing.md) {
                 GlowingOrb(color: device.color, level: device.brightness, isOn: device.isOn,
                            silhouette: model.silhouette, size: 40, stale: device.isStale)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(device.label)
-                        .font(.polarDisplay(28, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Text(modelLine)
-                        .font(.polarUI(13))
-                        .foregroundStyle(Polar.meter)
-                        .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: PolarSpacing.sm) {
+                        identity(wraps: false)
+                        Spacer(minLength: PolarSpacing.sm)
+                        RoomCanvasStatusBadge(status: status)
+                    }
+                    VStack(alignment: .leading, spacing: PolarSpacing.xs) {
+                        identity(wraps: true)
+                        RoomCanvasStatusBadge(status: status, compact: true)
+                    }
                 }
-                Spacer(minLength: PolarSpacing.sm)
-                PolarStatusPill(title: status.title, symbol: status.symbol, color: status.color)
             }
 
             ViewThatFits(in: .horizontal) {
@@ -174,33 +204,45 @@ struct LightPageHeader: View {
                     HStack(spacing: PolarSpacing.sm) { powerButtons; identify }
                     brightness
                 }
-            }
-
-            if device.isStale || manager.commandState(for: device.id).phase == .failed {
-                HStack(spacing: PolarSpacing.sm) {
-                    Label("This light isn't answering. Commands wait until it is Confirmed again.",
-                          systemImage: RoomCanvasStatus.needsAttention.symbol)
-                        .font(.polarUI(12, weight: .semibold))
-                        .foregroundStyle(Polar.attention)
-                    Spacer()
-                    Button("Retry") { manager.retry(device) }
-                        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+                VStack(alignment: .leading, spacing: PolarSpacing.sm) {
+                    powerButtons
+                    brightness
+                    identify
                 }
             }
+
+            NeedsAttentionStrip(lights: [device], openSetup: openSetup)
 
             ExternalChangeNotice(deviceIDs: [device.id])
         }
         .polarPanel(padding: PolarSpacing.lg)
     }
 
+    private func identity(wraps: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(device.label)
+                .font(.polarDisplay(28, weight: .bold))
+                .lineLimit(wraps ? nil : 1)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(modelLine)
+                .font(.polarUI(13))
+                .foregroundStyle(Polar.meter)
+                .lineLimit(wraps ? nil : 1)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var powerButtons: some View {
-        HStack(spacing: PolarSpacing.xs) {
-            Button("On") { manager.setPower(device, on: true) }
+        PolarToolRow(spacing: PolarSpacing.xs) {
+            Button { manager.setPower(device, on: true) } label: { Text("On").frame(minWidth: 40) }
                 .buttonStyle(PolarButtonStyle(kind: device.isOn ? .prominent : .quiet))
-                .frame(minWidth: 72)
-            Button("Off") { manager.setPower(device, on: false) }
+                .accessibilityLabel("Turn on \(device.label)")
+                .accessibilityAddTraits(device.isOn ? .isSelected : [])
+            Button { manager.setPower(device, on: false) } label: { Text("Off").frame(minWidth: 40) }
                 .buttonStyle(PolarButtonStyle(kind: device.isOn ? .quiet : .selected))
-                .frame(minWidth: 72)
+                .accessibilityLabel("Turn off \(device.label)")
+                .accessibilityAddTraits(device.isOn ? [] : .isSelected)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Power")
@@ -211,7 +253,7 @@ struct LightPageHeader: View {
             title: "Brightness",
             value: Binding(
                 get: { device.brightness },
-                set: { manager.previewBrightness(device, value: $0) }
+                set: { manager.adjustBrightness(device, value: $0) }
             ),
             range: 0.01...1,
             onCommit: { manager.commitBrightness(device, value: $0) }
@@ -223,7 +265,7 @@ struct LightPageHeader: View {
             Label("Identify", systemImage: "lightbulb.max")
         }
         .buttonStyle(PolarButtonStyle(kind: .quiet))
-        .help("Flash this light so you can find it (Lights ▸ Identify Selected, ⌘I)")
+        .desktopHelp("Flash this light so you can find it (Lights ▸ Identify Selected, ⌘I)")
     }
 }
 
@@ -290,46 +332,74 @@ struct ColorBulbControls: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.lg) {
             PolarSectionLabel(LightPageModel.lifxColorBulb(.colorA19).painterTitle)
-            HStack(alignment: .center, spacing: PolarSpacing.xl) {
-                InstrumentDial(
-                    title: "White point",
-                    value: $kelvin,
-                    range: device.kelvinRange,
-                    onCommit: { manager.setKelvin(device, kelvin: Int($0)) }
-                )
-                VStack(alignment: .leading, spacing: PolarSpacing.sm) {
-                    Text("Colour")
-                        .font(.polarUI(12, weight: .semibold))
-                        .foregroundStyle(Polar.meter)
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 8), count: 4), spacing: 8) {
-                        ForEach(FixtureColorSwatches.values, id: \.label) { swatch in
-                            Button { manager.setColor(device, color: swatch.color) } label: {
-                                Circle()
-                                    .fill(swatch.color)
-                                    .frame(width: 30, height: 30)
-                                    .shadow(color: swatch.color.opacity(0.6), radius: 6)
-                                    .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .help(swatch.label)
-                            .accessibilityLabel(swatch.label)
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        ColorPicker("Custom colour", selection: Binding(
-                            get: { device.color },
-                            set: { manager.setColor(device, color: $0) }
-                        ), supportsOpacity: false)
-                        .polarColorWell(device.color, width: 30, height: 30)
-                        .accessibilityLabel("Custom colour")
-                        Text("Custom").font(.polarUI(12, weight: .semibold)).foregroundStyle(Polar.meter)
-                    }
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: PolarSpacing.xl) { whitePoint; colours }
+                VStack(alignment: .leading, spacing: PolarSpacing.lg) { whitePoint.frame(maxWidth: .infinity); colours }
             }
-            Text("\(Int(device.kelvinRange.lowerBound))–\(Int(device.kelvinRange.upperBound)) K. Drag the dial or use the arrow keys.")
+            Text(rangeNote)
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .polarPanel(padding: PolarSpacing.lg)
+    }
+
+    /// The range this model really has, not the widest one any light has.
+    private var rangeNote: String {
+        let range = device.temperatureRange
+        guard range.lowerBound < range.upperBound else {
+            return "This model has one fixed white, \(LightTemperature.label(range.lowerBound))."
+        }
+        #if os(iOS)
+        return "This light\u{2019}s whites run \(LightTemperature.label(range))."
+        #else
+        return "This light\u{2019}s whites run \(LightTemperature.label(range)). Drag the dial or use the arrow keys."
+        #endif
+    }
+
+    @ViewBuilder
+    private var whitePoint: some View {
+        if device.temperatureRange.lowerBound < device.temperatureRange.upperBound {
+            InstrumentDial(
+                title: "White point",
+                value: $kelvin,
+                range: device.kelvinRange,
+                onCommit: { manager.setKelvin(device, kelvin: Int($0)) }
+            )
+        }
+    }
+
+    private var colours: some View {
+        VStack(alignment: .leading, spacing: PolarSpacing.sm) {
+            Text("Colour")
+                .font(.polarUI(12, weight: .semibold))
+                .foregroundStyle(Polar.meter)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(max(34, PolarTouch.minimum)), spacing: 8), count: 4),
+                      alignment: .leading, spacing: 8) {
+                ForEach(FixtureColorSwatches.values, id: \.label) { swatch in
+                    Button { manager.setColor(device, color: swatch.color) } label: {
+                        Circle()
+                            .fill(swatch.color)
+                            .frame(width: 30, height: 30)
+                            .shadow(color: swatch.color.opacity(0.6), radius: 6)
+                            .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
+                            .lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
+                    }
+                    .buttonStyle(.plain)
+                    .help(swatch.label)
+                    .accessibilityLabel(swatch.label)
+                }
+            }
+            HStack(spacing: 8) {
+                ColorPicker("Custom colour", selection: Binding(
+                    get: { device.color },
+                    set: { manager.setColor(device, color: $0) }
+                ), supportsOpacity: false)
+                .polarColorWell(device.color, width: max(30, PolarTouch.minimum), height: max(30, PolarTouch.minimum))
+                .accessibilityLabel("Custom colour")
+                Text("Custom").font(.polarUI(12, weight: .semibold)).foregroundStyle(Polar.meter)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }

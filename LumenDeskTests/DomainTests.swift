@@ -287,12 +287,12 @@ final class DomainTests: XCTestCase {
         ])
 
         manager.applySegments(device, state: applied)
-        // Section writes are stored on the lamp itself, so an unapplied
-        // draft is simply kept as a draft, never reported as what's showing.
-        manager.storeSegmentState(draft, for: device)
+        // An unapplied draft is kept beside the applied layout. It used to be
+        // written over it, which lost what the lamp was really showing.
+        manager.storeSegmentDraft(draft, for: device)
 
-        XCTAssertEqual(manager.segmentState(for: device).colors, draft.colors)
-        XCTAssertNil(manager.activeSegmentState(for: device.id))
+        XCTAssertEqual(manager.segmentDraft(for: device)?.colors, draft.colors)
+        XCTAssertEqual(manager.activeSegmentState(for: device.id)?.colors, applied.colors)
     }
 
     @MainActor
@@ -802,7 +802,7 @@ final class DomainTests: XCTestCase {
         XCTAssertEqual(device.brightness, priorBrightness, accuracy: 0.0001)
         XCTAssertEqual(manager.scenes.last, draft)
         XCTAssertEqual(manager.revisions(for: original.id).first?.snapshots, original.snapshots)
-        XCTAssertEqual(manager.lastActionSummary, "Saved Room scene — restore previous versions from scene History")
+        XCTAssertEqual(manager.lastActionSummary, "Saved Room scene. Earlier versions are under Looks \u{203A} Previous versions.")
     }
 
     @MainActor
@@ -1065,7 +1065,7 @@ final class DomainTests: XCTestCase {
         manager.goveeDiscovered(deviceID: "RECOVER", address: "192.0.2.2", sku: nil)
         await waitUntilState { manager.devices.count == 1 }
         let light = try XCTUnwrap(manager.devices.first)
-        manager.retry(light)
+        manager.checkConnection(light)
         manager.goveeDidUpdate(deviceID: "RECOVER", isOn: false, brightness: 42,
                                r: 255, g: 0, b: 0, kelvin: 3500)
         await waitUntilState { !manager.commandPendingIDs.contains(light.id) }

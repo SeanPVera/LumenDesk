@@ -346,8 +346,10 @@ final class CommandCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.commandState(for: "light-2").phase, .sending)
     }
 
+    /// A connection check asks only whether the light is there. This used to
+    /// end as Applied whatever the light said, so a lost change looked made.
     @MainActor
-    func testRecoveryAcceptsAStateReadingButNotDiscoveryAndClearsPendingState() {
+    func testAConnectionCheckEndsOnAStateReadingButNeverPassesOffALostChange() {
         let coordinator = makeCoordinator()
         coordinator.expectPower(deviceID: "light-1", isOn: true)
         coordinator.recover(deviceID: "light-1") {}
@@ -357,17 +359,24 @@ final class CommandCoordinatorTests: XCTestCase {
                                       confirmsPendingCommand: false)
         XCTAssertTrue(coordinator.pendingDeviceIDs.contains("light-1"))
 
-        let observed = ReportedDeviceState(isOn: false, brightness: 0.4,
-                                           red: 1, green: 1, blue: 1, kelvin: 3500)
-        let matches = coordinator.reportedStateMatchesExpectation(deviceID: "light-1", reported: observed)
-        XCTAssertTrue(matches, "Recovery accepts the actual state, including a changed power setting")
-        coordinator.recordObservation(deviceID: "light-1", confirmedState: confirmedState(isOn: false, brightness: 0.4),
-                                      confirmsPendingCommand: matches)
-        XCTAssertFalse(coordinator.pendingDeviceIDs.contains("light-1"))
+        func observe(isOn: Bool) {
+            let reading = ReportedDeviceState(isOn: isOn, brightness: 0.4, red: 1, green: 1, blue: 1, kelvin: 3500)
+            coordinator.recordObservation(
+                deviceID: "light-1", confirmedState: confirmedState(isOn: isOn, brightness: 0.4),
+                confirmsPendingCommand: coordinator.reportedStateMatchesExpectation(deviceID: "light-1", reported: reading))
+        }
+        observe(isOn: false)
+        XCTAssertFalse(coordinator.pendingDeviceIDs.contains("light-1"), "Any state reading answers the check")
         XCTAssertTrue(coordinator.state.recoveringDeviceIDs.isEmpty)
         XCTAssertNil(coordinator.state.expectedStates["light-1"])
-        XCTAssertEqual(coordinator.confirmedStates["light-1"]?.isOn, false)
-        XCTAssertEqual(coordinator.commandState(for: "light-1").phase, .applied)
+        XCTAssertEqual(coordinator.confirmedStates["light-1"]?.isOn, false, "What it reported is kept as reported")
+        XCTAssertEqual(coordinator.commandState(for: "light-1").phase, .failed,
+                       "It is off, and it was asked to be on")
+
+        observe(isOn: true)
+        XCTAssertEqual(coordinator.commandState(for: "light-1").lifecycle, .confirmed,
+                       "The failure goes once the light shows what was asked")
+        XCTAssertTrue(coordinator.state.failedExpectations.isEmpty)
     }
 
     @MainActor

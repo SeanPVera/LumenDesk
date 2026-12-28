@@ -33,68 +33,78 @@ private enum RoomLiveResponse: String, CaseIterable, Identifiable {
     }
 }
 
-private enum RoomLiveInput: String, CaseIterable, Identifiable {
-    case platform = "Playing audio"
-    case file = "Audio file"
-    case midiClock = "MIDI clock"
-    var id: String { rawValue }
-}
-
+/// Live for one room: what it listens to, how the lights respond, and whether
+/// it is running. The response belongs to this room; another room's show keeps
+/// its own. Rooms share one source, and this says so when it matters.
 struct RoomLiveView: View {
     @EnvironmentObject private var manager: LightManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let room: Room
-    @State private var response: RoomLiveResponse = .calm
-    @State private var studioPreset: MusicModePreset = .ambient
-    @State private var input: RoomLiveInput = .platform
+    @State private var source: LiveGuidance.Source = .platform
     @State private var audioFile: URL? = nil
+    @State private var fileProblem: String? = nil
     @State private var choosingFile: Bool = false
     @State private var confirmingLocalAudio: Bool = false
     @State private var showingStudioControls: Bool = false
     @AppStorage(AppPreferenceKey.audioPrivacyAcknowledged) private var audioAcknowledged = false
 
     private var scope: LightScope { .room(room.id) }
-    private var isRunning: Bool { manager.activeEffects[scope] == "music-pulse" }
+    private var show: LiveShow? { manager.liveShow(for: scope) }
+    private var isRunning: Bool { show != nil }
     private var roomLights: [LightDevice] { manager.devices(in: room) }
     private var topology: FixtureTopology { manager.fixtureTopology(for: scope) }
+    private var preset: MusicModePreset { manager.musicPreset(for: scope) }
+    /// The chosen source, or nil while a file is still to be picked.
+    private var capture: MusicCapturePreference? {
+        switch source {
+        case .platform: return .platformDefault
+        case .file: return audioFile.map { .file($0) }
+        case .midiClock: return .midiClock
+        }
+    }
+    private var conflict: String? { isRunning ? nil : capture.flatMap { manager.liveSourceConflict($0, for: scope) } }
+    private var failure: LiveStartFailure? { manager.liveFailure.flatMap { $0.scope == scope ? $0 : nil } }
 
     var body: some View {
         VStack(spacing: 0) {
-            topBar
+            PolarSheetHeader(title: "Live \u{2014} \(room.name)",
+                             detail: show.map { "Running on \($0.sourceName)" } ?? "Not running",
+                             doneTitle: isRunning ? "Keep running" : "Done") { dismiss() }
             GeometryReader { geometry in
                 if geometry.size.width >= 760 {
                     HStack(spacing: 0) {
                         stage.padding(12)
                         Rectangle().fill(Polar.ruleSoft).frame(width: 1)
-                        ScrollView { responseColumn }
-                            .frame(width: 290)
+                        ScrollView { controls }
+                            .frame(width: 320)
                             .background(Polar.deck)
                     }
                 } else {
                     ScrollView {
                         VStack(spacing: 0) {
-                            stage.frame(height: 320).padding(12)
-                            responseColumn
+                            controls
+                            stage.frame(height: 240).padding(12)
                         }
                     }
                 }
             }
+            actionBar
         }
         .background(Polar.stage)
         .font(.polarUI(13))
         .foregroundStyle(Polar.chalk)
         .sheetFrame(minWidth: 620, idealWidth: 960, minHeight: 560, idealHeight: 640)
-        .onAppear {
-            studioPreset = manager.musicModeConfiguration.preset == .custom
-                ? response.preset
-                : manager.musicModeConfiguration.preset
-            if let matched = RoomLiveResponse.allCases.first(where: { $0.preset == studioPreset }) {
-                response = matched
-            }
-        }
+        .onAppear(perform: showWhatIsRunning)
+        .onDisappear { if failure != nil { manager.liveFailure = nil } }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.audio]) { result in
-            if case .success(let url) = result { audioFile = url }
+            switch result {
+            case .success(let url):
+                audioFile = url
+                fileProblem = nil
+            case .failure(let error):
+                fileProblem = "That file couldn\u{2019}t be opened: \(error.localizedDescription) Choose another one."
+            }
         }
         .alert("Local audio analysis", isPresented: $confirmingLocalAudio) {
             Button("Cancel", role: .cancel) {}
@@ -103,57 +113,79 @@ struct RoomLiveView: View {
                 start()
             }
         } message: {
-            Text("LumenDesk analyzes audio on this device to drive the selected room. It does not retain recordings.")
+            Text("LumenDesk analyzes audio on this device to drive the lights in \(room.name). It does not keep recordings.")
         }
+        .managedActionConfirmations(manager)
     }
 
-    // MARK: Polar layout
+    /// Reopening shows the source this room is really on, not the default.
+    private func showWhatIsRunning() {
+        guard let show else { return }
+        source = LiveGuidance.Source(show.capture)
+        if case .file(let url) = show.capture { audioFile = url }
+    }
 
-    private var topBar: some View {
-        HStack(spacing: 8) {
-            Text("Input")
+    // MARK: Actions
+
+    /// Start, or the two things that can be done with a running show, in reach
+    /// whatever the scroll position. Closing is not stopping.
+    private var actionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let conflict {
+                Label(conflict, systemImage: "speaker.wave.2.circle")
+                    .font(.polarUI(12))
+                    .foregroundStyle(Polar.pending)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if isRunning {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { keepButton; stopButton }
+                    VStack(spacing: 8) { keepButton; stopButton }
+                }
+            } else {
+                Button {
+                    if manager.isDemoMode || source == .midiClock || audioAcknowledged {
+                        start()
+                    } else {
+                        confirmingLocalAudio = true
+                    }
+                } label: {
+                    Text("Start Live").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PolarButtonStyle(kind: .prominent))
+                .disabled(capture == nil || conflict != nil)
+                .accessibilityHint(capture == nil ? "Choose an audio file first" : "Starts in \(room.name) only")
+                .accessibilityIdentifier("live-start")
+            }
+            Text(LiveGuidance.endingNote())
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
-            ForEach(RoomLiveInput.allCases) { item in
-                Button(inputTitle(item)) { input = item }
-                    .buttonStyle(PolarButtonStyle(kind: input == item ? .prominent : .quiet, compact: true))
-                    .disabled(isRunning && input != item)
-                    .accessibilityAddTraits(input == item ? .isSelected : [])
-            }
-            if input == .file {
-                Text(audioFile?.lastPathComponent ?? "No file chosen")
-                    .font(.polarUI(11))
-                    .foregroundStyle(Polar.meter)
-                    .lineLimit(1)
-                Button("Choose\u{2026}") { choosingFile = true }
-                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                    .disabled(isRunning)
-            }
-            Spacer()
-            if isRunning {
-                Button {
-                    stop()
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("\u{2318}.")
-                            .font(.polarMono(10, weight: .semibold))
-                            .padding(.horizontal, 4)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(Polar.raised))
-                        Text("Stop")
-                    }
-                }
-                .buttonStyle(PolarButtonStyle(kind: .danger, compact: true))
-                .keyboardShortcut(".", modifiers: .command)
-            }
-            Button("Done") { dismiss() }
-                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                .keyboardShortcut(.cancelAction)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, PolarSpacing.md)
         .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Polar.desk)
-        .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+        .polarPinnedBar()
     }
+
+    private var keepButton: some View {
+        Button { dismiss() } label: { Text("Keep running").frame(maxWidth: .infinity) }
+            .buttonStyle(PolarButtonStyle(kind: .quiet))
+            .accessibilityHint("Closes this. The show goes on, and the room shows a Stop button.")
+            .accessibilityIdentifier("live-keep")
+    }
+
+    private var stopButton: some View {
+        Button(action: stop) { Text("Stop and restore").frame(maxWidth: .infinity) }
+            .buttonStyle(PolarButtonStyle(kind: .danger))
+            .keyboardShortcut(".", modifiers: .command)
+            .desktopHelp("Stop and put the lights back (\u{2318}.)")
+            .accessibilityIdentifier("live-stop")
+    }
+
+    // MARK: Stage
 
     /// The room as light: each fixture's glow at its place on the plan,
     /// with the session state in the middle.
@@ -165,13 +197,13 @@ struct RoomLiveView: View {
                 PolarStageGrid(spacing: 40)
                     .stroke(Polar.wall.opacity(0.55), lineWidth: 0.5)
                 ForEach(roomLights) { light in
-                    let anchor = manager.planAnchor(for: light.id, in: room)
+                    let anchor = room.anchor(for: light.id)
                     LiveStageGlow(light: light, size: min(geometry.size.width, geometry.size.height) * 0.55)
                         .position(x: geometry.size.width * (0.1 + 0.8 * anchor.x),
                                   y: geometry.size.height * (0.1 + 0.8 * anchor.y))
                 }
                 VStack(spacing: 6) {
-                    Text("\(isRunning ? "Listening" : "Ready") \u{00B7} \(response.rawValue)")
+                    Text("\(isRunning ? "Live" : "Ready") \u{00B7} \(responseName)")
                         .font(.polarDisplay(22, weight: .bold))
                     Text(roomLights.isEmpty ? "No lights in \(room.name) yet"
                                             : roomLights.prefix(6).map(\.label).joined(separator: " \u{00B7} "))
@@ -180,14 +212,6 @@ struct RoomLiveView: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: geometry.size.width * 0.7)
-                    Text(input == .midiClock
-                         ? "Follows CoreMIDI beat clock (24 PPQN) from a DAW or sequencer."
-                         : platformInputDetail)
-                        .font(.polarUI(11))
-                        .foregroundStyle(Polar.meter.opacity(0.8))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: geometry.size.width * 0.6)
-                        .opacity(isRunning ? 0 : 1)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous))
@@ -197,86 +221,158 @@ struct RoomLiveView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var responseColumn: some View {
+    private var responseName: String {
+        RoomLiveResponse.allCases.first { $0.preset == preset }?.rawValue ?? preset.displayName
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            PolarSectionLabel("Response")
-            ForEach(RoomLiveResponse.allCases) { item in
-                let chosen = studioPreset == item.preset
-                Button {
-                    response = item
-                    studioPreset = item.preset
-                    if isRunning { manager.applyMusicModePreset(item.preset) }
-                } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(chosen ? Polar.select : Polar.meter)
-                            .frame(width: 20)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.rawValue).font(.polarUI(14, weight: .semibold))
-                            Text(item.summary)
-                                .font(.polarUI(11))
-                                .foregroundStyle(Polar.meter)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(chosen ? Polar.accent.opacity(0.14) : Polar.raised.opacity(0.7)))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(chosen ? Polar.accent : Polar.ruleSoft, lineWidth: 1))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(chosen ? .isSelected : [])
-            }
+            if let failure { failureCard(failure) }
+            sourcePicker
+            if isRunning { LiveInputStatus(controller: manager.musicModeController) }
 
-            if manager.isDemoMode && input == .platform {
-                HStack {
-                    Text("Demo groove").font(.polarUI(12)).lineLimit(1).fixedSize()
-                    Spacer()
-                    Picker("Demo groove", selection: Binding(
-                        get: { manager.musicModeController.selectedGrooveID },
-                        set: { manager.musicModeController.setGroove($0) }
-                    )) {
-                        ForEach(MusicGroove.all) { groove in
-                            Text("\(groove.name) \u{00B7} \(Int(groove.bpm)) BPM").tag(groove.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-            }
+            PolarSectionLabel("Response in \(room.name)").padding(.top, 6)
+            ForEach(RoomLiveResponse.allCases) { item in responseRow(item) }
 
-            LiveInputStatus(controller: manager.musicModeController)
+            if manager.isDemoMode && source == .platform { groovePicker }
 
             studioChoreographyDrawer
-
-            Button {
-                if isRunning {
-                    stop()
-                } else if manager.isDemoMode || input == .midiClock || audioAcknowledged {
-                    start()
-                } else {
-                    confirmingLocalAudio = true
-                }
-            } label: {
-                Text(isRunning ? "Stop and restore" : "Start Live").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(PolarButtonStyle(kind: isRunning ? .danger : .prominent))
-            .disabled(input == .file && audioFile == nil && !isRunning)
-            .padding(.top, 6)
-
-            Text(input == .platform && !manager.isDemoMode
-                 ? "Screen & System Audio Recording may be required. Nothing is recorded. Stop always restores the room."
-                 : "Live is foreground-only. Stop always restores the room\u{2019}s previous lighting.")
-                .font(.polarUI(11))
-                .foregroundStyle(Polar.meter)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(PolarSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var sourcePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PolarSectionLabel("Listen to")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { sourceButtons }
+                VStack(alignment: .leading, spacing: 0) { sourceButtons }
+            }
+            if isRunning {
+                Text("Stop to change the source.").font(.polarUI(12)).foregroundStyle(Polar.meter)
+            }
+            if source == .file {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(audioFile?.lastPathComponent ?? "No file chosen")
+                        .font(.polarUI(13, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let fileProblem {
+                        Label(fileProblem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.polarUI(12))
+                            .foregroundStyle(Polar.attention)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button(audioFile == nil ? "Choose a file\u{2026}" : "Choose another\u{2026}") { choosingFile = true }
+                        .buttonStyle(PolarButtonStyle(kind: audioFile == nil ? .prominent : .quiet, compact: true))
+                        .disabled(isRunning)
+                }
+            }
+            Text(LiveGuidance.instructions(for: source, inSampleRoom: manager.isDemoMode))
+                .font(.polarUI(12))
+                .foregroundStyle(Polar.meter)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("live-guidance")
+        }
+    }
+
+    private var sourceButtons: some View {
+        ForEach(LiveGuidance.Source.allCases) { item in
+            Button(item.title()) { source = item }
+                .buttonStyle(PolarButtonStyle(kind: source == item ? .selected : .quiet, compact: true))
+                .fixedSize()
+                .disabled(isRunning && source != item)
+                .accessibilityAddTraits(source == item ? .isSelected : [])
+        }
+    }
+
+    private func failureCard(_ failure: LiveStartFailure) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Live didn\u{2019}t start").font(.polarUI(13, weight: .semibold))
+                    Text("\(failure.message) The lights are as they were.")
+                        .font(.polarUI(12))
+                        .foregroundStyle(Polar.meter)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Polar.attention)
+            }
+            .accessibilityElement(children: .combine)
+            PolarToolRow(spacing: 8) {
+                if failure.opensSettings {
+                    Button("Open Settings") {
+                        PlatformOpener.openSettings(macPane: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+                    }
+                    .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
+                }
+                if failure.capture == .platformDefault {
+                    Button("Use an audio file") {
+                        source = .file
+                        manager.liveFailure = nil
+                    }
+                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+                }
+                if case .file = failure.capture {
+                    Button("Choose another file") { choosingFile = true }
+                        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Polar.attentionFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityIdentifier("live-failure")
+    }
+
+    private func responseRow(_ item: RoomLiveResponse) -> some View {
+        let chosen = preset == item.preset
+        return Button { manager.setMusicPreset(item.preset, for: scope) } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: item.symbol)
+                    .font(.polarUI(14, weight: .semibold))
+                    .foregroundStyle(chosen ? Polar.select : Polar.meter)
+                    .frame(minWidth: 20)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.rawValue).font(.polarUI(14, weight: .semibold))
+                    Text(item.summary)
+                        .font(.polarUI(12))
+                        .foregroundStyle(Polar.meter)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(chosen ? Polar.accent.opacity(0.14) : Polar.raised.opacity(0.7)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(chosen ? Polar.accent : Polar.ruleSoft, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private var groovePicker: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Sample rhythm").font(.polarUI(13))
+            Picker("Sample rhythm", selection: Binding(
+                get: { manager.musicModeController.selectedGrooveID },
+                set: { manager.musicModeController.setGroove($0) }
+            )) {
+                ForEach(MusicGroove.all) { groove in
+                    Text("\(groove.name) \u{00B7} \(Int(groove.bpm)) BPM").tag(groove.id)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .frame(minHeight: PolarTouch.minimum)
     }
 
     private var studioChoreographyDrawer: some View {
@@ -288,27 +384,23 @@ struct RoomLiveView: View {
                         .tracking(1.1)
                         .foregroundStyle(Lumen.meter)
                     Picker("Preset", selection: Binding(
-                        get: { studioPreset },
-                        set: { newPreset in
-                            studioPreset = newPreset
-                            if let matched = RoomLiveResponse.allCases.first(where: { $0.preset == newPreset }) {
-                                response = matched
-                            }
-                            if isRunning {
-                                manager.applyMusicModePreset(newPreset)
-                            }
-                        }
+                        get: { preset },
+                        set: { manager.setMusicPreset($0, for: scope) }
                     )) {
-                        ForEach(MusicModePreset.allCases.filter { $0 != .custom }) { preset in
+                        // Custom is only listed where it is what is playing.
+                        ForEach(MusicModePreset.allCases.filter { $0 != .custom || preset == .custom }) { preset in
                             Text(preset.displayName).tag(preset)
                         }
                     }
                     .pickerStyle(.menu)
-                    Text(studioPreset.summary)
+                    Text(preset.summary)
                         .font(LumenType.body(size: 11))
                         .foregroundStyle(Lumen.meter)
                 }
 
+                // Reads the playing track from Music and Spotify on this Mac.
+                // iOS apps can't ask that of each other.
+                #if os(macOS)
                 Divider()
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -325,6 +417,7 @@ struct RoomLiveView: View {
                         .font(LumenType.body(size: 11))
                         .foregroundStyle(Lumen.meter)
                 }
+                #endif
 
                 Divider()
 
@@ -355,13 +448,14 @@ struct RoomLiveView: View {
                         }
                     )
                     .tint(Lumen.ember)
+                    .frame(minHeight: PolarTouch.minimum)
+                    .accessibilityLabel("Light timing offset, every room")
 
-                    HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Button("Tap Light Pulse") {
                             manager.musicModeController.recordCalibrationTap(scope: scope)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                         .disabled(!manager.musicModeController.hasCalibrationGrid(for: scope))
 
                         if let suggested = manager.musicModeController.calibratedLatencyOffset(
@@ -375,9 +469,7 @@ struct RoomLiveView: View {
                                 manager.setMusicModeConfiguration(updated)
                                 manager.musicModeController.resetCalibrationTaps()
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Lumen.verdigris)
-                            .controlSize(.small)
+                            .buttonStyle(PolarButtonStyle(kind: .prominent, compact: true))
                         } else {
                             let taps = manager.musicModeController.calibrationTapCount(for: scope)
                             Text(taps > 0 ? "\(taps) tap\(taps == 1 ? "" : "s") recorded" : "Tap with the visible light pulse while running to calibrate network latency.")
@@ -463,14 +555,23 @@ struct RoomLiveView: View {
                                         manager.setFixtureTopology(updated, for: scope)
                                     }
                                 )) {
-                                    ForEach(FixtureRole.allCases) { role in
+                                    ForEach(FixtureRole.selectable(whileRunning: isRunning,
+                                                                   current: topology.role(for: light.id))) { role in
                                         Text(role.displayName).tag(role)
                                     }
                                 }
                                 .labelsHidden()
                                 .frame(width: 118)
-                                .disabled(isRunning && (topology.role(for: light.id) == .off))
+                                .frame(minHeight: PolarTouch.minimum)
+                                .disabled(isRunning && topology.role(for: light.id) == .off)
+                                .accessibilityLabel("\(light.label) role")
                             }
+                        }
+                        if isRunning {
+                            Text("Lights join or leave a show only while it is stopped, so Off can\u{2019}t be set or cleared now. Every other role changes straight away.")
+                                .font(LumenType.body(size: 12))
+                                .foregroundStyle(Lumen.meter)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -481,12 +582,13 @@ struct RoomLiveView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Studio sync & choreography")
                         .font(.polarUI(13, weight: .semibold))
-                    Text("Beat-map sync, latency calibration, fixture roles & sweep direction")
+                    Text("Light timing, flash safety, light roles and sweep direction")
                         .font(LumenType.body(size: 11))
                         .foregroundStyle(Lumen.meter)
                 }
+                .multilineTextAlignment(.leading)
                 Spacer()
-                Text(studioPreset.displayName)
+                Text(preset.displayName)
                     .font(LumenType.readout(size: 11, weight: .semibold))
                     .foregroundStyle(Lumen.ember)
             }
@@ -496,51 +598,12 @@ struct RoomLiveView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Polar.ruleSoft, lineWidth: 1))
     }
 
-    private func inputTitle(_ input: RoomLiveInput) -> String {
-        switch input {
-        case .platform:
-            #if os(macOS)
-            return "System audio"
-            #else
-            return "Microphone"
-            #endif
-        case .file: return "Audio file"
-        case .midiClock: return "MIDI clock"
-        }
-    }
-
-    private var platformInputDetail: String {
-        if manager.isDemoMode { return "Sample Room uses a synthetic rhythm and never opens an audio source." }
-        #if os(macOS)
-        return "Audio is analyzed locally from the Mac system-audio capture. Screen & System Audio Recording permission may be required."
-        #else
-        return "Audio is analyzed locally from this device’s microphone. Microphone permission may be required."
-        #endif
-    }
-
     private func start() {
-        let current = manager.musicModeConfiguration
-        var configuration = MusicModeConfiguration.configuration(for: studioPreset)
-            .preservingRoomCalibration(from: current)
+        guard let capture else { return }
+        // This room's response over the app-wide timing and flash safety.
+        var configuration = manager.musicConfiguration(for: scope)
         configuration.restorePreviousState = true
-        configuration.photosensitivitySafeMode = current.photosensitivitySafeMode
-        if current.photosensitivitySafeMode {
-            configuration.allowsFlashes = false
-            configuration.flashIntensity = 0
-            configuration.maximumFlashFrequency = 0
-        } else {
-            configuration.allowsFlashes = current.allowsFlashes
-        }
-        configuration.usesSyntheticDemoPattern = manager.isDemoMode && input == .platform
-        let capture: MusicCapturePreference
-        switch input {
-        case .file:
-            capture = audioFile.map { .file($0) } ?? .platformDefault
-        case .midiClock:
-            capture = .midiClock
-        case .platform:
-            capture = .platformDefault
-        }
+        configuration.usesSyntheticDemoPattern = manager.isDemoMode && source == .platform
         manager.startMusicMode(configuration: configuration, scope: scope,
                                reducedMotion: reduceMotion, capture: capture)
     }
@@ -580,12 +643,12 @@ private struct LiveInputStatus: View {
                     }
                     Text("LIVE")
                         .font(LumenType.instrumentLabel(size: 10))
-                        .foregroundStyle(Lumen.ember)
+                        .foregroundStyle(Polar.select)
                 }
             }
 
             if controller.sourceStatus.isActiveCapture {
-                HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 5) {
                         let metre = max(2, min(8, snapshot.metre))
                         ForEach(0..<metre, id: \.self) { beat in
@@ -595,8 +658,6 @@ private struct LiveInputStatus: View {
                                 .frame(width: beat == 0 ? 8 : 6, height: beat == 0 ? 8 : 6)
                         }
                     }
-
-                    Spacer()
 
                     HStack(spacing: 10) {
                         telemetryBar(label: "LOW", value: snapshot.bass, tint: Lumen.ember)

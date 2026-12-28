@@ -14,6 +14,10 @@ extension LightManager {
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
             self.nanoleafCandidates = candidates
         }
+        nanoleaf.onDiscoveryDenied = { [weak self] in
+            guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
+            self.localNetworkDenied = true
+        }
         nanoleaf.onDiscoveryError = { [weak self] message in
             guard let self, self.demoWorkspaceController.acceptsLiveNetworkCallbacks else { return }
             if self.nanoleafDiscoveryError != message {
@@ -271,10 +275,7 @@ extension LightManager {
         musicFixtureCache.removeAll()
         for scope in musicModeController.activeScopeIDs
             where effectRuns[scope]?.ownedDeviceIDs.contains(device.id) == true {
-            musicModeController.update(scope: scope, configuration: musicModeConfiguration,
-                                       topology: fixtureTopology(for: scope),
-                                       fixtures: musicFixtureDescriptors(in: scope),
-                                       reducedMotion: effectRuns[scope]?.reducedMotion ?? false)
+            refreshMusicSession(scope)
         }
     }
 

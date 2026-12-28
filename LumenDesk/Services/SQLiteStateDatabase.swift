@@ -8,13 +8,28 @@ import SQLite3
 final class SQLiteStateDatabase {
     static let storeVersion: Int32 = 1
 
-    enum DatabaseError: Error {
+    enum DatabaseError: LocalizedError {
         case open(String)
         case busy(String)
         case sqlite(String)
         case missingState
         case unsupportedVersion(Int32)
         case malformedPayload
+        /// The configuration itself was committed; only the spare copy kept
+        /// beside it could not be refreshed.
+        case backupNotRefreshed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .open(let detail): return "the saved data could not be opened (\(detail))."
+            case .busy: return "the saved data is in use. Try again in a moment."
+            case .sqlite(let detail): return "\(detail)."
+            case .missingState: return "there is no saved data."
+            case .unsupportedVersion(let version): return "the saved data is from a newer LumenDesk (store version \(version))."
+            case .malformedPayload: return "the saved data could not be read."
+            case .backupNotRefreshed(let detail): return "saved, but the backup copy could not be refreshed (\(detail))."
+            }
+        }
     }
 
     let fileURL: URL
@@ -83,7 +98,13 @@ final class SQLiteStateDatabase {
         }
         sqlite3_close(database)
         databaseIsOpen = false
-        try refreshBackup()
+        do {
+            try refreshBackup()
+        } catch {
+            // Reporting this as a failed save would be untrue, and would
+            // invite a second copy of something already stored.
+            throw DatabaseError.backupNotRefreshed(error.localizedDescription)
+        }
     }
 
     private func load(from url: URL) throws -> PersistedApplicationState {
@@ -319,6 +340,7 @@ final class SQLiteStateDatabase {
         let temporary = backupURL
             .deletingLastPathComponent()
             .appendingPathComponent(".\(backupURL.lastPathComponent).tmp-\(UUID().uuidString)")
+        defer { try? fileManager.removeItem(at: temporary) }
         try fileManager.copyItem(at: fileURL, to: temporary)
         if fileManager.fileExists(atPath: backupURL.path) {
             try fileManager.removeItem(at: backupURL)

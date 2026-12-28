@@ -46,13 +46,15 @@ struct LIFXLunaEditorView: View {
                     minHeight: embedded ? nil : 560, idealHeight: embedded ? nil : 740)
         .background(LumenBackground(glow: false))
         .onAppear {
-            if let state = initialDraft ?? manager.lifxMatrixState(for: device) { draft = state }
-            hasEdits = initialDraft != nil
+            let kept = initialDraft ?? manager.lifxMatrixDrafts[device.id]
+            if let state = kept ?? manager.lifxMatrixState(for: device) { draft = state }
+            hasEdits = kept != nil
             selection = SpectrumRegionSelection.targets(selected: initialSelection, available: Set(draft?.activeZoneIndices ?? []))
             manager.refreshLIFXMatrix(device)
         }
         .onDisappear {
             guard manager.devices.contains(where: { $0 === device }) else { return }
+            manager.storeLIFXMatrixDraft(hasEdits ? draft : nil, for: device)
             onDraftChange?(hasEdits ? draft : nil)
         }
         .onReceive(manager.$lifxMatrixStates) { states in
@@ -85,8 +87,6 @@ struct LIFXLunaEditorView: View {
             paintTools.disabled(targetIndices.isEmpty)
             gradientTools.disabled(targetIndices.isEmpty)
             DisclosureGroup("Luna looks") { presetTools.padding(.top, 12) }
-            Text("These are draft colors. Apply writes them to Luna; closing leaves the lamp unchanged.")
-                .font(.caption).foregroundStyle(Lumen.meter)
         }
     }
 
@@ -95,7 +95,7 @@ struct LIFXLunaEditorView: View {
             Label("Luna Color Studio — \(device.label)", systemImage: "circle.grid.3x3.fill")
                 .font(LumenType.display(size: 19, weight: .bold))
             Spacer()
-            if !embedded { Button("Close draft") { dismiss() }.keyboardShortcut(.cancelAction) }
+            if !embedded { Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
     }
 
@@ -121,8 +121,8 @@ struct LIFXLunaEditorView: View {
             Text("Reading Luna’s color zones…")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            Button("Try Again") { manager.refreshLIFXMatrix(device) }
-                .controlSize(.small)
+            Button("Try again") { manager.refreshLIFXMatrix(device) }
+                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -231,32 +231,30 @@ struct LIFXLunaEditorView: View {
             } else {
                 Text("RGB describes chroma. Each zone retains its own intensity.")
                     .font(.caption).foregroundStyle(Lumen.meter)
-                ScrollView([.horizontal, .vertical]) {
-                    VStack(spacing: 0) {
-                        ForEach(indices, id: \.self) { index in
-                            let value = state.colors[index]
-                            let color = Color(hue: Double(value.hue) / 65535, saturation: Double(value.saturation) / 65535, brightness: 1)
-                            SpectrumValueRow(name: "Zone \((state.activeZoneIndices.firstIndex(of: index) ?? index) + 1)", color: color,
-                                             intensity: Binding(get: { Double(draft?.colors[index].brightness ?? 0) / 65535 }, set: { level in
-                                guard var next = draft else { return }
-                                next.colors[index] = next.colors[index].settingBrightness(level)
-                                draft = next
-                                hasEdits = true
-                            }), state: hasEdits ? "Draft" : "Loaded") { color in
-                                guard var next = draft else { return }
-                                next.colors[index] = next.colors[index].settingChroma(color)
-                                draft = next
-                                hasEdits = true
-                            }
+                ExactValuesList(count: indices.count, minimumWidth: 460) {
+                    ForEach(indices, id: \.self) { index in
+                        let value = state.colors[index]
+                        let color = Color(hue: Double(value.hue) / 65535, saturation: Double(value.saturation) / 65535, brightness: 1)
+                        SpectrumValueRow(name: "Zone \((state.activeZoneIndices.firstIndex(of: index) ?? index) + 1)", color: color,
+                                         intensity: Binding(get: { Double(draft?.colors[index].brightness ?? 0) / 65535 }, set: { level in
+                            guard var next = draft else { return }
+                            next.colors[index] = next.colors[index].settingBrightness(level)
+                            draft = next
+                            hasEdits = true
+                        }), state: hasEdits ? "Draft" : "Loaded") { color in
+                            guard var next = draft else { return }
+                            next.colors[index] = next.colors[index].settingChroma(color)
+                            draft = next
+                            hasEdits = true
                         }
-                    }.frame(minWidth: 460)
-                }.frame(height: min(250, CGFloat(indices.count) * 54))
+                    }
+                }
             }
         }
     }
 
     private func selectionTools(_ state: LIFXMatrixState) -> some View {
-        HStack(spacing: 8) {
+        PolarToolRow {
             Button("All") { selection = Set(state.activeZoneIndices) }
             Button("None") { selection = [] }
             Button("Invert") {
@@ -265,9 +263,9 @@ struct LIFXLunaEditorView: View {
             Button("Every Other") {
                 selection = Set(state.activeZoneIndices.enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil })
             }
-            Spacer()
         }
-        .controlSize(.small)
+        .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var paintTools: some View {
@@ -313,6 +311,7 @@ struct LIFXLunaEditorView: View {
                     .accessibilityHidden(true)
                 ColorPicker("End", selection: $gradientEndColor, supportsOpacity: false)
                 Button("Blend Across Zones") { blendTargets() }
+                    .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
             }
             .controlSize(.small)
         }
@@ -333,21 +332,25 @@ struct LIFXLunaEditorView: View {
     }
 
     private func footer(_ state: LIFXMatrixState) -> some View {
-        HStack {
-            Button("Reload from Lamp") {
+        LightDraftBar(
+            hasDraft: hasEdits,
+            canApply: hasEdits || manager.activeLIFXMatrixState(for: device.id) == nil,
+            applyTitle: "Apply to light",
+            note: device.isOn
+                ? "Apply writes the zones to Luna."
+                : "Apply writes the zones to Luna and turns it on.",
+            apply: {
+                manager.applyLIFXMatrixDraft(state, to: device)
+                hasEdits = false
+            },
+            discard: {
                 hasEdits = false
                 selection = []
+                manager.storeLIFXMatrixDraft(nil, for: device)
+                draft = manager.lifxMatrixState(for: device)
                 manager.refreshLIFXMatrix(device)
             }
-            .disabled(manager.isDemoMode)
-            Spacer()
-            Button("Apply to Luna") {
-                manager.applyLIFXMatrix(device, state: state)
-                hasEdits = false
-            }
-            .buttonStyle(LumenPrimaryButtonStyle())
-            .keyboardShortcut(.defaultAction)
-        }
+        )
     }
 
     // MARK: - Editing

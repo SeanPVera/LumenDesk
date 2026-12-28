@@ -69,7 +69,7 @@ struct NanoleafSceneLibrary: View {
     private func row(_ effect: NanoleafEffectDefinition) -> some View {
         let playing = shapes.wall(device.id).output == .nativeEffect(name: effect.name)
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            PolarToolRow {
                 Text(effect.name)
                     .font(.callout.weight(playing ? .semibold : .regular))
                     .foregroundStyle(Lumen.graphite)
@@ -79,9 +79,8 @@ struct NanoleafSceneLibrary: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Lumen.verdigris)
                 }
-                Spacer(minLength: 0)
             }
-            HStack(spacing: 8) {
+            PolarToolRow {
                 Button("Play") { manager.selectNanoleafEffect(device, name: effect.name) }
                     .disabled(ownedByShow || device.isStale || !device.nanoleafEffects.contains(effect.name))
                 if let colors = effect.staticColors {

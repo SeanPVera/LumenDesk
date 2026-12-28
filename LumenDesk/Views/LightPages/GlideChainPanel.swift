@@ -32,7 +32,7 @@ struct GlideChainPanel: View {
                 }
                 CapabilityNote(
                     symbol: "point.topleft.down.curvedto.point.bottomright.up",
-                    text: "Govee doesn't report how the bars are arranged, so the layout is set here. Segments are spread along the chain by LED count (9 per bar, 3 per corner), and painting a piece writes those segments."
+                    text: "Govee doesn't report how the bars are arranged, so the layout is set here. Segments are spread along the chain by LED count (9 per bar, 3 per corner), and painting a piece writes those segments to the light right away."
                 )
             } else {
                 SegmentStrip(cells: state.colors.map { SegmentStrip.Cell(color: $0.color, isOn: device.isOn && $0.isOn) },
@@ -61,7 +61,7 @@ struct GlideChainPanel: View {
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            PolarToolRow(spacing: 8) {
                 Button("6 + 1 kit") { setChain(.kitSixPlusOne) }
                 Button("8 + 4 kit") { setChain(.kitEightPlusFour) }
                 Button("Start with one bar") { setChain(GlideChain(pieces: [.bar])) }
@@ -102,7 +102,7 @@ struct GlideChainPanel: View {
     }
 
     private func editRow(_ chain: GlideChain) -> some View {
-        HStack(spacing: 6) {
+        PolarToolRow(spacing: 6) {
             Button { append(.bar) } label: { Label("Bar", systemImage: "plus") }
             Button { append(.cornerLeft) } label: { Label("Corner", systemImage: "arrow.turn.up.left") }
             Button { append(.cornerRight) } label: { Label("Corner", systemImage: "arrow.turn.up.right") }
@@ -124,7 +124,7 @@ struct GlideChainPanel: View {
     }
 
     private func paintRow(_ chain: GlideChain, piece: Int) -> some View {
-        HStack(spacing: 6) {
+        PolarToolRow(spacing: 6) {
             Text("Paint \(chain.label(piece))")
                 .font(.polarUI(12, weight: .semibold))
                 .foregroundStyle(Polar.meter)
@@ -136,6 +136,7 @@ struct GlideChainPanel: View {
                         .fill(swatch.color)
                         .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
                         .frame(width: 22, height: 22)
+                        .lumenInteractiveTarget(minimumSize: PolarTouch.minimum)
                 }
                 .buttonStyle(PolarSwatchButtonStyle())
                 .help("Paint \(chain.label(piece)) \(swatch.label)")

@@ -79,7 +79,7 @@ struct DebugLogSettingsPage: View {
                     .tint(Polar.accent)
             }
             footnote("Adds every discovery reply, queued command and background poll failure. Leave it off unless you\u{2019}re chasing a problem.")
-            HStack(spacing: 10) {
+            PolarToolRow(spacing: 10) {
                 Button("Copy All") { copy() }
                     .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                     .disabled(entries.isEmpty)

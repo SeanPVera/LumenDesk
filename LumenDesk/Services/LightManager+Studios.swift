@@ -46,6 +46,7 @@ extension LightManager {
         next.productID = device.productID ?? state.productID
         next.isActive = true
         lifxMatrixStates[device.id] = next
+        requestedMatrixLayouts[device.id] = next
         if turnOn, !device.isOn {
             device.isOn = true
             sendPower(device, on: true)
@@ -86,6 +87,7 @@ extension LightManager {
     }
 
     func markLIFXMatrixInactive(_ device: LightDevice) {
+        requestedMatrixLayouts[device.id] = nil
         guard lifxMatrixStates[device.id]?.isActive == true else { return }
         lifxMatrixStates[device.id]?.isActive = false
     }

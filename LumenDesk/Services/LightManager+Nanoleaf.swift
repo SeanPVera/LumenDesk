@@ -275,10 +275,7 @@ extension LightManager {
         musicFixtureCache.removeAll()
         for scope in musicModeController.activeScopeIDs
             where effectRuns[scope]?.ownedDeviceIDs.contains(device.id) == true {
-            musicModeController.update(scope: scope, configuration: musicModeConfiguration,
-                                       topology: fixtureTopology(for: scope),
-                                       fixtures: musicFixtureDescriptors(in: scope),
-                                       reducedMotion: effectRuns[scope]?.reducedMotion ?? false)
+            refreshMusicSession(scope)
         }
     }
 

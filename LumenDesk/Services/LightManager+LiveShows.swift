@@ -35,7 +35,11 @@ extension MusicModeConfiguration {
             value.flashIntensity = 0
             value.maximumFlashFrequency = 0
         } else {
+            // The person's limits are a ceiling. A response may flash less
+            // than they allow, and one that never flashes still doesn't.
             value.allowsFlashes = allowsFlashes
+            value.flashIntensity = min(value.flashIntensity, flashIntensity)
+            value.maximumFlashFrequency = min(value.maximumFlashFrequency, maximumFlashFrequency)
         }
         return value.normalized()
     }

@@ -109,8 +109,9 @@ extension LightManager: LIFXClientDelegate {
                 // them whichever reply reveals it first.
                 self.matrixBeforeReading[device.id] = previous
             }
-            if let previous, previous.isActive, previous.showsSameZones(as: matrix) {
+            if let requested = self.requestedMatrixLayouts[device.id], requested.showsSameZones(as: matrix) {
                 // The one layout LumenDesk can read back.
+                self.requestedMatrixLayouts[device.id] = nil
                 self.commandCoordinator.confirmLayout(deviceID: device.id)
             }
             self.lifxMatrixStates[device.id] = matrix

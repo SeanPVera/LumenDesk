@@ -141,6 +141,70 @@ final class CommandTruthTests: XCTestCase {
         XCTAssertTrue(rig.manager.retryableDeviceIDs(in: [bedside.id]).isEmpty)
     }
 
+    func testAnOfflineRoomRetriesOnlyItsOwnLights() async throws {
+        let rig = LightRig()
+        let bedside = try await rig.addLIFX("Bedside", answering: false)
+        let sofa = try await rig.addLIFX("Sofa", answering: false)
+        let bedroom = try rig.room("Bedroom", [bedside])
+        _ = try rig.room("Lounge", [sofa])
+        rig.manager.setPower(deviceIDs: [bedside.id, sofa.id], on: false)
+        try await rig.waitUntil("both to fail") {
+            rig.manager.retryableDeviceIDs(in: [bedside.id, sofa.id]) == [bedside.id, sofa.id]
+        }
+        XCTAssertEqual(OfflineBanner.retryable(in: bedroom, manager: rig.manager), [bedside.id])
+    }
+
+    /// The light reports its old self between the failure and Retry. What goes
+    /// out again is what was asked for, not a blend of the two.
+    func testRetrySendsWhatWasAskedForAfterTheLightReportsItsOldState() async throws {
+        let rig = LightRig()
+        let light = try await rig.addLIFX("Bedside", brightness: 0.55, answering: false)
+        light.brightness = 0.3
+        light.color = Color(red: 1, green: 0, blue: 0)
+        rig.manager.sendColor(light, color: light.color)
+        rig.manager.sendBrightness(light, value: 0.3)
+        try await rig.waitUntil("the failure") { rig.manager.commandState(for: light.id).phase == .failed }
+
+        rig.lifx.report(light.backendID)
+        try await rig.settle()
+        XCTAssertEqual(light.brightness, 0.55, accuracy: 0.01, "It says so itself, and the app shows it")
+        rig.lifx.clear()
+
+        rig.manager.retryFailedChanges(deviceIDs: [light.id])
+        try await rig.waitUntil("both parts") { rig.lifx.log.count >= 2 }
+        for command in rig.lifx.commands(to: light.backendID) {
+            guard case .color(let sent) = command else { return XCTFail("\(command)") }
+            XCTAssertEqual(Double(sent.brightness) / 65_535, 0.3, accuracy: 0.01)
+            XCTAssertEqual(sent.saturation, 65_535, "Still red")
+        }
+    }
+
+    /// A layout that never took reads back as the old one, every time. Two old
+    /// readings that agree with each other are not a confirmation.
+    func testALunaLayoutIsConfirmedOnlyByTheZonesThatWereAskedFor() async throws {
+        let rig = LightRig()
+        let luna = try await rig.addLIFX("Luna", productID: 219)
+        func zones(hue: UInt16) -> [LIFXHSBK] {
+            Array(repeating: LIFXHSBK(hue: hue, saturation: 65_535, brightness: 40_000, kelvin: 3_500), count: 64)
+        }
+        func report(_ colors: [LIFXHSBK]) async throws {
+            rig.manager.lifxDidUpdateMatrix(macHex: luna.backendID, productID: 219, width: 8, height: 8, colors: colors)
+            try await rig.settle()
+        }
+        try await report(zones(hue: 0))
+        let asked = LIFXMatrixState(productID: 219, width: 8, height: 8,
+                                    colors: zones(hue: 30_000).map(LIFXMatrixColor.init), isActive: true)
+        rig.manager.applyLIFXMatrix(luna, state: asked)
+        try await rig.waitUntil("the send to settle") { rig.manager.commandState(for: luna.id).lifecycle == .sent }
+
+        for _ in 0..<3 {
+            try await report(zones(hue: 0))
+            XCTAssertEqual(rig.manager.commandState(for: luna.id).lifecycle, .sent, "It still shows the old zones")
+        }
+        try await report(zones(hue: 30_000))
+        XCTAssertEqual(rig.manager.commandState(for: luna.id).lifecycle, .confirmed)
+    }
+
     // MARK: LD-12
 
     func testAnOfflineRelaunchKeepsEveryLightInItsPlaceAndCountsTheOneThatReturns() async throws {

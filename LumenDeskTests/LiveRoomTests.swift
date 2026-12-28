@@ -61,6 +61,48 @@ final class LiveRoomTests: XCTestCase {
         }
     }
 
+    /// With flashes allowed, the limits the person set still hold for every
+    /// response, and one that never flashes doesn't start.
+    func testARoomsResponseStaysWithinTheSharedFlashLimits() {
+        let rig = LightRig()
+        let scope = LightScope.room(UUID())
+        for (intensity, frequency) in [(0.42, 1.5), (0.2, 0.5), (1.0, 3.0)] {
+            var shared = rig.manager.musicModeConfiguration
+            shared.photosensitivitySafeMode = false
+            shared.allowsFlashes = true
+            shared.flashIntensity = intensity
+            shared.maximumFlashFrequency = frequency
+            rig.manager.setMusicModeConfiguration(shared)
+            for preset in MusicModePreset.allCases where preset != .custom {
+                rig.manager.setMusicPreset(preset, for: scope)
+                let own = MusicModeConfiguration.configuration(for: preset)
+                let played = rig.manager.musicConfiguration(for: scope)
+                XCTAssertLessThanOrEqual(played.flashIntensity, intensity, "\(preset)")
+                XCTAssertLessThanOrEqual(played.maximumFlashFrequency, frequency, "\(preset)")
+                XCTAssertLessThanOrEqual(played.flashIntensity, own.flashIntensity, "\(preset)")
+                XCTAssertLessThanOrEqual(played.maximumFlashFrequency, own.maximumFlashFrequency, "\(preset)")
+            }
+        }
+    }
+
+    func testTurningAWallDoesNotChangeItsRoomsResponse() throws {
+        let rig = LightRig()
+        rig.manager.enterDemoMode()
+        let wall = try XCTUnwrap(rig.manager.devices.first { $0.brand == .nanoleaf })
+        let room = try XCTUnwrap(rig.manager.rooms.first { $0.lightIDs.contains(wall.id) })
+        let scope = LightScope.room(room.id)
+        defer { rig.manager.stopAllEffects(restore: false) }
+        rig.manager.setMusicPreset(.ambient, for: scope)
+        XCTAssertNotEqual(rig.manager.musicModeConfiguration.preset, .ambient)
+        var configuration = rig.manager.musicConfiguration(for: scope)
+        configuration.usesSyntheticDemoPattern = true
+        rig.manager.startMusicMode(configuration: configuration, scope: scope)
+        XCTAssertEqual(rig.manager.musicModeController.effectiveConfiguration(for: scope)?.preset, .ambient)
+
+        rig.manager.requestShapesOrientation(90, for: wall)
+        XCTAssertEqual(rig.manager.musicModeController.effectiveConfiguration(for: scope)?.preset, .ambient)
+    }
+
     func testRoomsShareOneSourceAndASecondIsExplained() async throws {
         let rig = rig(SilentCapture())
         let bedroom = try rig.room("Bedroom", [try await rig.addLIFX("Bedside")])

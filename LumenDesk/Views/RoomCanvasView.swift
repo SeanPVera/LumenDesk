@@ -1103,7 +1103,7 @@ private struct RoomCanvasWorkspace: View {
         VStack(spacing: 10) {
             RoomLiveBar(room: currentRoom, openControls: { session.present(.live) })
             if isOffline {
-                OfflineBanner(roomName: currentRoom.name)
+                OfflineBanner(room: currentRoom)
             } else {
                 NeedsAttentionStrip(lights: lights, openSetup: { session.present(.addLights) })
             }

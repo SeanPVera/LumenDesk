@@ -90,6 +90,10 @@ final class LightManager: ObservableObject {
     /// Matrix and colour replies arrive separately, so by the time a colour
     /// reading reveals an outside change the zones may already be the new ones.
     var matrixBeforeReading: [String: LIFXMatrixState] = [:]
+    /// The layout each Luna was last sent and hasn't shown yet. Kept apart from
+    /// `lifxMatrixStates`, which every reading replaces: a write that never
+    /// took would otherwise be confirmed by two old readings agreeing.
+    var requestedMatrixLayouts: [String: LIFXMatrixState] = [:]
     var favoriteOrder: [FavoriteReference] = []
     @Published var recentColors: [RecentColor] = []
     var discoveryChanges: [DiscoveryChange] = []
@@ -1988,12 +1992,15 @@ final class LightManager: ObservableObject {
            let current = activeLIFXMatrixState(for: device.id) {
             let updated = current.settingBrightness(value)
             lifxMatrixStates[device.id] = updated
+            if requestedMatrixLayouts[device.id] != nil { requestedMatrixLayouts[device.id] = updated }
             matrixUpdate = updated
         } else {
             matrixUpdate = nil
         }
+        let firstSend = FirstSend()
         enqueueCommand(for: device, coalescingKey: "brightness", summary: "Brightness \(Int(value * 100)) percent") { [weak self, weak device] in
             guard let self, let device else { return }
+            let held = firstSend.values(of: device)
             switch device.brand {
             case .lifx:
                 if let matrixUpdate {
@@ -2003,8 +2010,8 @@ final class LightManager: ObservableObject {
                         width: matrixUpdate.width
                     )
                 } else {
-                    let hsb = device.color.hsbComponents
-                    let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(value * 65535), kelvin: UInt16(min(9000, max(1200, device.kelvin))))
+                    let hsb = held.color.hsbComponents
+                    let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(value * 65535), kelvin: UInt16(min(9000, max(1200, held.kelvin))))
                     self.lifx?.setColor(macHex: device.backendID, color: lifxColor)
                 }
             case .nanoleaf:
@@ -2054,12 +2061,14 @@ final class LightManager: ObservableObject {
         expectColor(device, color: color)
         expectNanoleafAppearance(device, appearance: .init(colorMode: "hs"))
         simulateShapesOutput(device, .solid)
+        let firstSend = FirstSend()
         enqueueCommand(for: device, coalescingKey: "color", summary: "Changing color", debounce: debounce) { [weak self, weak device] in
             guard let self, let device else { return }
+            let held = firstSend.values(of: device)
             switch device.brand {
             case .lifx:
                 let hsb = color.hsbComponents
-                let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(self.boundedBrightness(device.brightness) * 65535), kelvin: UInt16(min(9000, max(1200, device.kelvin))))
+                let lifxColor = LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: UInt16(hsb.s * 65535), brightness: UInt16(self.boundedBrightness(held.brightness) * 65535), kelvin: UInt16(min(9000, max(1200, held.kelvin))))
                 self.lifx?.setColor(
                     macHex: device.backendID,
                     color: lifxColor,
@@ -2068,7 +2077,7 @@ final class LightManager: ObservableObject {
             case .nanoleaf:
                 let hsb = color.hsbComponents
                 self.shapes.outputReplaced(device.id, by: .solid)
-                self.nanoleaf.setState(device.backendID, NanoleafProtocol.color(hue: hsb.h, saturation: hsb.s, brightness: device.brightness))
+                self.nanoleaf.setState(device.backendID, NanoleafProtocol.color(hue: hsb.h, saturation: hsb.s, brightness: held.brightness))
             case .govee:
                 self.markSegmentsInactive(device)
                 let rgb = color.rgbComponents
@@ -2084,15 +2093,17 @@ final class LightManager: ObservableObject {
         simulateShapesOutput(device, .white)
         if device.brand == .lifx { markLIFXMatrixInactive(device) }
         expectKelvin(device, kelvin: kelvin)
+        let firstSend = FirstSend()
         enqueueCommand(for: device, coalescingKey: device.brand == .nanoleaf ? "color" : "kelvin", summary: "Color temperature \(kelvin) kelvin") { [weak self, weak device] in
             guard let self, let device else { return }
+            let held = firstSend.values(of: device)
             switch device.brand {
             case .lifx:
-                let hsb = device.color.hsbComponents
-                self.lifx?.setColor(macHex: device.backendID, color: LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: 0, brightness: UInt16(self.boundedBrightness(device.brightness) * 65535), kelvin: UInt16(kelvin)))
+                let hsb = held.color.hsbComponents
+                self.lifx?.setColor(macHex: device.backendID, color: LIFXHSBK(hue: UInt16(hsb.h * 65535), saturation: 0, brightness: UInt16(self.boundedBrightness(held.brightness) * 65535), kelvin: UInt16(kelvin)))
             case .nanoleaf:
                 self.shapes.outputReplaced(device.id, by: .white)
-                self.nanoleaf.setState(device.backendID, ["ct": ["value": kelvin], "brightness": ["value": NanoleafProtocol.percent(device.brightness)]])
+                self.nanoleaf.setState(device.backendID, ["ct": ["value": kelvin], "brightness": ["value": NanoleafProtocol.percent(held.brightness)]])
             case .govee:
                 self.markSegmentsInactive(device)
                 self.govee?.setColor(deviceID: device.backendID, r: 255, g: 255, b: 255, kelvin: kelvin)
@@ -2263,5 +2274,21 @@ final class LightManager: ObservableObject {
 
     func device(withID id: String) -> LightDevice? {
         devicesByID[id]
+    }
+}
+
+/// What a command took from the light when it first went out. Many commands
+/// carry channels nobody asked to change (LIFX sets colour and level together),
+/// read at the moment of sending so the newest value wins. Sending the same
+/// command again must repeat those values: by then the light may have reported
+/// its old state, and reading it would ask for a blend of the two.
+@MainActor
+private final class FirstSend {
+    private var sent: (color: Color, brightness: Double, kelvin: Int)?
+
+    func values(of device: LightDevice) -> (color: Color, brightness: Double, kelvin: Int) {
+        let values = sent ?? (device.color, device.brightness, device.kelvin)
+        sent = values
+        return values
     }
 }

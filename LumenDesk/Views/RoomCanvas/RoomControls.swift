@@ -378,14 +378,20 @@ struct LightTroubleLine: View {
 /// points at the network rather than at one light.
 struct OfflineBanner: View {
     @EnvironmentObject private var manager: LightManager
-    let roomName: String
+    let room: Room
+
+    /// Only this room's lights. Another room's failed change is not this
+    /// room's to send again.
+    static func retryable(in room: Room, manager: LightManager) -> Set<String> {
+        manager.retryableDeviceIDs(in: Set(room.lightIDs))
+    }
 
     var body: some View {
-        let retryable = manager.retryableDeviceIDs(in: Set(manager.devices.map(\.id)))
+        let retryable = Self.retryable(in: room, manager: manager)
         VStack(alignment: .leading, spacing: 10) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("No light in \(roomName) is answering")
+                    Text("No light in \(room.name) is answering")
                         .font(.polarUI(13, weight: .semibold))
                     Text("What you see is what they last reported. Changes are still sent, and show as failed if nothing answers.")
                         .font(.polarUI(12))

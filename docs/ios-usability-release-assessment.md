@@ -10,8 +10,8 @@ everything a Mac and three simulators can check passes on ea85cb2.
 ## What clears it
 
 1. The signed-device checks below, at least 1 to 6.
-2. The `Build` workflow still passes on the commit being released. Changes since
-   ea85cb2, if any, should be to documents only.
+2. The `Build` workflow passes on the commit being released. Code has changed since
+   ea85cb2, as described under What was run.
 
 A one-third iPad window is part of check 4, because no simulator run covers it.
 Worth doing and not blocking: look at 390 and 430 points, which sit between the
@@ -44,6 +44,18 @@ What running it found, all fixed and seen fixed:
 - A menu stretched across the Composer's header in a narrow Mac window, and a
   message lay over the pinned controls in one.
 - LumenDesk was named twice above the list of rooms.
+
+Review of the pull request then found five more, fixed after ea85cb2, each with a
+test for it:
+
+- Retry could send a blend of what was asked for and what the light had reported
+  since: a red Look at 30% went out again as red at 55%, then white at 30%.
+- A Luna layout that never took was confirmed once two readings of the old one
+  agreed with each other.
+- A room's Live response could raise the flash strength and rate above the limits
+  set for the whole app. The hard ceiling of three a second always held.
+- Turning a Nanoleaf wall during a show put the room on the app-wide response.
+- The offline notice in one room offered to retry other rooms' failed changes.
 
 Known and left alone: sideways on a small iPhone the pinned controls take over a
 third of the height. That was looked at and not tried by touch.

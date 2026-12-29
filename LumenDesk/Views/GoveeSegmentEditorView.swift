@@ -26,6 +26,7 @@ struct GoveeSegmentEditorView: View {
     @State private var paintColor: Color = .white
     @State private var blendEndColor: Color = Color(hue: 0.62, saturation: 1, brightness: 1)
     @State private var livePreview: Bool = true
+    @State private var confirmingUniformLayout = false
     @State private var savingPreset: Bool = false
     @State private var presetName: String = ""
     @State private var loaded: Bool = false
@@ -81,6 +82,13 @@ struct GoveeSegmentEditorView: View {
         .sheetFrame(minWidth: embedded ? nil : 620, idealWidth: embedded ? nil : 1000,
                     minHeight: embedded ? nil : 560, idealHeight: embedded ? nil : 740)
         .background(embedded ? AnyView(Color.clear) : AnyView(Polar.stage))
+        .confirmationDialog("Replace the pattern on \(device.label)?",
+                            isPresented: $confirmingUniformLayout, titleVisibility: .visible) {
+            Button("Apply one colour", role: .destructive, action: applyToLight)
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("This applies one colour across the layout. Each zone keeps its draft brightness and power.")
+        }
         .onAppear(perform: load)
         .onDisappear {
             // A workspace switch may already have replaced the device objects.
@@ -111,7 +119,7 @@ struct GoveeSegmentEditorView: View {
             stripSection
             if limitsZones { zonePowerSection }
             selectionToolbar
-            exactSegmentValues
+            DisclosureGroup("Exact values") { exactSegmentValues.padding(.top, 10) }
             DisclosureGroup("Hardware") { setupSection.padding(.top, 12) }
         }
     }
@@ -177,6 +185,15 @@ struct GoveeSegmentEditorView: View {
             Text(subtitleLine)
                 .font(.polarMono(12))
                 .foregroundStyle(Polar.meter)
+            if !profile.usesUplighterSections {
+                Label(livePreview && device.isOn
+                      ? "Live preview · Apply to keep the layout"
+                      : "Draft · Apply to change the light",
+                      systemImage: livePreview && device.isOn ? "eye" : "pencil")
+                    .font(.polarUI(13, weight: .medium))
+                    .foregroundStyle(Polar.select)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !profile.recognized {
                 Label("This model isn't in the segment catalog. Set the segment count below to match what the Govee Home app shows; non-RGBIC devices ignore segment commands.",
                       systemImage: "questionmark.circle")
@@ -574,6 +591,16 @@ struct GoveeSegmentEditorView: View {
             }
             .padding(3)
             .frame(maxWidth: .infinity, minHeight: 44)
+            .overlay(alignment: .topTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.polarUI(12, weight: .bold))
+                        .foregroundStyle(Polar.stage, Polar.chalk)
+                        .background(Polar.chalk, in: Circle())
+                        .padding(4)
+                        .accessibilityHidden(true)
+                }
+            }
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(isSelected ? Polar.select.opacity(0.12) : Polar.raised.opacity(0.6)))
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -978,7 +1005,7 @@ struct GoveeSegmentEditorView: View {
                 canApply: hasDraft || manager.activeSegmentState(for: device.id) == nil,
                 applyTitle: "Apply to light",
                 note: applyNote,
-                apply: applyToLight,
+                apply: requestApply,
                 discard: discardDraft
             )
         }
@@ -1190,6 +1217,24 @@ struct GoveeSegmentEditorView: View {
         selection = []
         zoneActivationOrder = openingState.poweredSegments.reversed()
         zoneLimitNote = nil
+    }
+
+    /// A uniform draft can still have individual zone powers and levels.
+    /// Only compare the held colours, including those of unlit zones.
+    static func hasPattern(_ state: GoveeSegmentState) -> Bool {
+        guard let first = state.colors.first else { return false }
+        return state.colors.dropFirst().contains { color in
+            color.rgb255 != first.rgb255 || color.kelvin != first.kelvin
+        }
+    }
+
+    private func requestApply() {
+        let current = manager.activeSegmentState(for: device.id) ?? openingState
+        if let current, Self.hasPattern(current), !Self.hasPattern(draft) {
+            confirmingUniformLayout = true
+        } else {
+            applyToLight()
+        }
     }
 
     private func applyToLight() {

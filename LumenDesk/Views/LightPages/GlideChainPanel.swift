@@ -23,6 +23,10 @@ struct GlideChainPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.sm) {
             if let chain {
+                Label("Painting a Glide piece changes the light immediately.", systemImage: "bolt.circle")
+                    .font(.polarUI(13, weight: .medium))
+                    .foregroundStyle(Polar.pending)
+                    .fixedSize(horizontal: false, vertical: true)
                 GlideChainDrawing(chain: chain, colors: litColors, ranges: ranges, selected: selectedPiece)
                     .frame(height: 250)
                 pieceChips(chain)

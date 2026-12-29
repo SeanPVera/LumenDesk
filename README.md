@@ -40,10 +40,14 @@ is active.
     cancels an unfinished edit.
   - **None** means none: nothing changes until you choose a light or the whole
     room again.
-- Segment, matrix, and panel tools appear only for a fixture with that
-  capability. Only **Apply to light** puts a layout on it. Leaving a painter by
-  Back, Next or closing it keeps what you painted as a draft for that light and
-  sends nothing; **Discard draft** asks first.
+- Segment, matrix and panel tools appear only for compatible fixtures.
+  The Govee painter distinguishes temporary preview from **Apply to light**.
+  Closing the painter keeps the draft and ends its preview. **Discard draft**
+  asks first. The room inspector asks before a solid output replaces a
+  zone, matrix or panel layout. Immediate controls on Glide and Uplighter
+  pages are labelled separately.
+- The four quick Looks apply to the named selection. Use the palette button
+  beside **See all** to preview a theme, then keep it or restore the lights.
 - Status is explicit: **Waiting for a reading**, **Pending**, **Sent, not
   confirmed**, **Confirmed**, **Changed elsewhere**, or **Needs attention**.
   Confirmed is only ever earned by a reading from the light that shows what was

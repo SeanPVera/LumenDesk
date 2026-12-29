@@ -92,7 +92,8 @@ final class AccessibilityTests: XCTestCase {
     func testDefaultPlacesLeaveEveryLightItsOwnTouchArea() {
         // The room picture inside a 320-point screen: page and stage insets
         // off the width, and the height a room of that size is given.
-        for (count, height) in [(1, 280.0), (4, 280), (7, 340), (8, 340), (12, 340), (20, 420)] {
+        for count in [1, 2, 3, 4, 5, 6, 7, 8, 12, 20] {
+            let height = RoomWorkspaceLayout.fieldHeight(count: count, available: 500)
             let points = PlanLayout.defaultAnchors(count: count).map { CGPoint(x: $0.x * 220, y: $0.y * (height - 84)) }
             XCTAssertEqual(points.count, count)
             for i in points.indices {

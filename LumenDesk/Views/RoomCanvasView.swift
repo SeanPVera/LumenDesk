@@ -247,8 +247,11 @@ struct RoomCanvasShellView: View {
         }
         .sheet(isPresented: $session.showingRoomStatus) {
             if let selectedRoom {
-                RoomStatusView(room: selectedRoom, openSetup: { session.present(.addLights) })
-                    .environmentObject(manager)
+                RoomStatusView(room: selectedRoom, openSetup: { session.present(.addLights) }) { changed in
+                    session.endSelecting()
+                    session.selectedFixtureIDs = changed
+                }
+                .environmentObject(manager)
             }
         }
     }
@@ -270,7 +273,9 @@ struct RoomCanvasShellView: View {
             NavigationSplitView {
                 RoomCanvasSidebar(session: session, isCompact: false)
                     #if os(macOS)
-                    .navigationSplitViewColumnWidth(min: 184, ideal: 218, max: 280)
+                    .navigationSplitViewColumnWidth(min: 192, ideal: 218, max: 280)
+                    #else
+                    .navigationSplitViewColumnWidth(min: 230, ideal: 250, max: 310)
                     #endif
             } detail: {
                 NavigationStack {
@@ -289,6 +294,7 @@ struct RoomCanvasShellView: View {
     private var roomDetail: some View {
         if let selectedRoom {
             RoomCanvasWorkspace(room: selectedRoom, session: session)
+                .id(selectedRoom.id)
         } else {
             RoomCanvasEmptyState(openSetup: { session.present(.addLights) })
         }
@@ -431,7 +437,10 @@ struct RoomCanvasShellView: View {
                 .background(Lumen.floor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Lumen.rule, lineWidth: 1))
             }
-            if let error = manager.commandError {
+            // The persistent Sample Room banner already conveys the entry
+            // notice. Keep real errors and their Undo buttons visible.
+            if let error = manager.commandError,
+               !(manager.isDemoMode && error == DemoWorkspaceController.entryNotice) {
                 RoomCanvasCommandToast(
                     message: error,
                     undoAction: manager.commandErrorUndo,
@@ -526,8 +535,8 @@ private struct RoomCanvasSidebar: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 4)
-                    ForEach(Array(manager.rooms.enumerated()), id: \.element.id) { index, room in
-                        roomButton(room, index: index)
+                    ForEach(manager.rooms) { room in
+                        roomButton(room)
                     }
 
                     if !manager.scenes.isEmpty {
@@ -653,12 +662,11 @@ private struct RoomCanvasSidebar: View {
         manager.applyLook(look, deviceIDs: Set(room.lightIDs))
     }
 
-    private func roomButton(_ room: Room, index: Int) -> some View {
+    private func roomButton(_ room: Room) -> some View {
         let lights = manager.devices(in: room)
         let missing = manager.missingFixtures(in: room)
         let selected = !isCompact && room.id == session.selectedRoomID
         let summary = RoomStatusSummary(lights: lights, missing: missing, manager: manager)
-        let status = summary.status
         let litCount = lights.filter { $0.isOn && !$0.isStale }.count
         let isLive = manager.liveShow(for: .room(room.id)) != nil
         return HStack(spacing: 4) {
@@ -667,26 +675,32 @@ private struct RoomCanvasSidebar: View {
             } label: {
                 HStack(spacing: 10) {
                     RoomLightThumbnail(room: room, lights: lights)
-                        .frame(width: isCompact ? 74 : 38, height: isCompact ? 56 : 34)
+                        .frame(width: isCompact ? 74 : 42, height: isCompact ? 56 : 36)
+                        .overlay(alignment: .topTrailing) {
+                            if summary.status == .needsAttention || summary.status == .changedElsewhere {
+                                Image(systemName: summary.status.symbol)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(summary.status.color)
+                                    .padding(3)
+                                    .background(Polar.stage, in: Circle())
+                                    .offset(x: 4, y: -3)
+                            }
+                        }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(room.name)
                             .font(.polarUI(isCompact ? 16 : 13, weight: selected || isCompact ? .semibold : .regular))
                             .foregroundStyle(Polar.chalk)
                             .lineLimit(isCompact ? 2 : 1)
-                        HStack(spacing: 5) {
-                            Text(summary.respondingText ?? "\(litCount) of \(summary.total) on")
-                                .font(.polarMono(12))
-                            if status != .confirmed {
-                                Image(systemName: status.symbol)
-                                    .accessibilityHidden(true)
-                            }
-                            if isLive {
-                                Label("Live", systemImage: "waveform")
-                                    .font(.polarUI(12, weight: .semibold))
-                                    .foregroundStyle(Polar.select)
-                            }
+                        Text("\(litCount) of \(summary.total) on")
+                            .font(.polarUI(12))
+                            .foregroundStyle(Polar.meter)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.86)
+                        if isLive {
+                            Label("Live", systemImage: "waveform")
+                                .font(.polarUI(12, weight: .semibold))
+                                .foregroundStyle(Polar.select)
                         }
-                        .foregroundStyle(Polar.meter)
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 0)
@@ -694,14 +708,6 @@ private struct RoomCanvasSidebar: View {
                         Image(systemName: "chevron.right")
                             .font(.polarUI(13, weight: .semibold))
                             .foregroundStyle(Polar.meter)
-                    } else {
-                        #if os(macOS)
-                        if index < 9 {
-                            Text("⌘\(index + 1)")
-                                .font(.polarMono(12))
-                                .foregroundStyle(Polar.meter)
-                        }
-                        #endif
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: PolarTouch.minimum, alignment: .leading)
@@ -728,6 +734,9 @@ private struct RoomCanvasSidebar: View {
             }
             .accessibilityLabel("Actions for \(room.name)")
             .help("Rename or delete \(room.name)")
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
             .menuIndicator(.hidden)
             .fixedSize()
         }
@@ -735,11 +744,11 @@ private struct RoomCanvasSidebar: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(selected ? Polar.raisedHi : Color.clear)
+                .fill(selected ? Polar.raisedHi : isCompact ? Polar.desk : Color.clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(selected ? Polar.rule : Color.clear, lineWidth: 1)
+                .stroke(selected || isCompact ? Polar.rule : Color.clear, lineWidth: 1)
         )
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
@@ -798,7 +807,23 @@ private var extendsSelection: Bool {
     #endif
 }
 
-private struct RoomCanvasWorkspace: View {
+/// Choose for the space left after the sidebar and navigation bars. An
+/// iPad in a narrow window uses the same dock as a phone.
+enum RoomWorkspaceLayout {
+    static func usesInspector(size: CGSize, accessibilityText: Bool) -> Bool {
+        !accessibilityText && size.width >= 760 && size.height >= 560
+    }
+
+    static func fieldHeight(count: Int, available: CGFloat) -> CGFloat {
+        switch count {
+        case ...6: return min(340, max(254, available * 0.355))
+        case ...12: return 340
+        default: return 420
+        }
+    }
+}
+
+struct RoomCanvasWorkspace: View {
     @EnvironmentObject private var manager: LightManager
     let room: Room
     @ObservedObject var session: RoomCanvasSessionStore
@@ -812,7 +837,7 @@ private struct RoomCanvasWorkspace: View {
         self.room = room
         self.session = session
         // Decorative settings are local. They never rewrite saved anchors.
-        _guide = AppStorage(wrappedValue: .outline, "LumenDesk.guide.\(room.id.uuidString)")
+        _guide = AppStorage(wrappedValue: .outline, RoomGuide.key(for: room.id))
         _mirrorGuide = AppStorage(wrappedValue: false, "LumenDesk.mirrorGuide.\(room.id.uuidString)")
     }
 
@@ -847,7 +872,7 @@ private struct RoomCanvasWorkspace: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if geometry.size.width >= 810 && geometry.size.height >= 560 && !typeSize.isAccessibilitySize {
+            if RoomWorkspaceLayout.usesInspector(size: geometry.size, accessibilityText: typeSize.isAccessibilitySize) {
                 wideLayout(width: geometry.size.width)
                     .onAppear { if session.bottomChromeHeight > 0 { session.bottomChromeHeight = 0 } }
             } else {
@@ -879,7 +904,7 @@ private struct RoomCanvasWorkspace: View {
                                 ScrollView { lightList }
                                     .background(Polar.deck, in: RoundedRectangle(cornerRadius: 12))
                             } else {
-                                field
+                                field(showsGuide: true)
                             }
                         }
                         .padding(18)
@@ -966,12 +991,14 @@ private struct RoomCanvasWorkspace: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(spacing: 12) {
-                    compactActions
                     if hasLights {
+                        compactHeading
                         if isOffline || suspended { notices(pinnedLive: true) }
-                        selectionBar
                         if !typeSize.isAccessibilitySize || session.isArranging {
-                            field.frame(height: fieldHeight(available: height))
+                            field(showsGuide: false)
+                                .frame(height: RoomWorkspaceLayout.fieldHeight(
+                                    count: lights.count + missing.count, available: height
+                                ))
                         }
                         if typeSize.isAccessibilitySize {
                             lightList.id("lights")
@@ -984,6 +1011,7 @@ private struct RoomCanvasWorkspace: View {
                             .background(Polar.desk, in: RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous))
                             .id("controls")
                     } else {
+                        compactActions
                         emptyRoom
                     }
                 }
@@ -1030,28 +1058,20 @@ private struct RoomCanvasWorkspace: View {
     }
 
     private var hasLights: Bool { !lights.isEmpty || !missing.isEmpty }
-    private var targetKey: String { targets.map(\.id).sorted().joined(separator: "|") }
-
-    private func fieldHeight(available: CGFloat) -> CGFloat {
-        switch lights.count + missing.count {
-        case ...6: return min(320, max(220, available * 0.355))
-        case ...12: return 340
-        default: return 420
-        }
-    }
+    private var targetKey: [String] { targets.map(\.id).sorted() }
 
     // MARK: Header
 
     private var header: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 18) {
-                roomHeading
+                if !Self.isTouch { roomHeading }
                 roomStatus
                 Spacer(minLength: 8)
                 headerActions
             }
             VStack(alignment: .leading, spacing: 8) {
-                roomHeading
+                if !Self.isTouch { roomHeading }
                 HStack { roomStatus; Spacer(); headerActions }
             }
         }
@@ -1059,6 +1079,57 @@ private struct RoomCanvasWorkspace: View {
         .padding(.vertical, 12)
         .background(Polar.desk)
         .overlay(alignment: .bottom) { Rectangle().fill(Polar.ruleSoft).frame(height: 1) }
+    }
+
+    @ViewBuilder
+    private var compactHeading: some View {
+        #if os(iOS)
+        if session.isArranging {
+            selectionBar
+        } else if !typeSize.isAccessibilitySize && !session.isSelecting {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    roomStatus
+                    Spacer(minLength: 0)
+                    selectionActions
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    roomStatus
+                    PolarFlow { selectionActions }
+                }
+            }
+            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+            .toolbar {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button { session.present(.live) } label: {
+                        Label("Live", systemImage: "waveform")
+                    }
+                    .accessibilityLabel("Live")
+                    Menu {
+                        Button { session.present(.looks) } label: {
+                            Label("Looks", systemImage: "swatchpalette")
+                        }
+                        Button { manager.findLights() } label: {
+                            Label(manager.isScanning ? "Looking for lights" : "Find lights", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(manager.isScanning)
+                        Button { session.present(.addLights) } label: {
+                            Label("Add lights", systemImage: "plus")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Room actions")
+                }
+            }
+        } else {
+            if !session.isSelecting { compactActions }
+            selectionBar
+        }
+        #else
+        compactActions
+        selectionBar
+        #endif
     }
 
     private var compactActions: some View {
@@ -1179,7 +1250,7 @@ private struct RoomCanvasWorkspace: View {
         if isOffline { OfflineBanner(room: currentRoom) }
     }
 
-    private var field: some View {
+    private func field(showsGuide: Bool) -> some View {
         DirectionARoomField(
             room: currentRoom,
             lights: lights,
@@ -1190,6 +1261,7 @@ private struct RoomCanvasWorkspace: View {
             allowsArranging: !Self.isTouch || session.isArranging,
             wholeRoom: session.target == .wholeRoom,
             guide: guide,
+            showsGuide: showsGuide,
             mirrorGuide: mirrorGuide
         )
     }
@@ -1271,7 +1343,7 @@ private struct RoomCanvasWorkspace: View {
         if Self.isTouch, session.isArranging {
             Button("Done arranging") { session.isArranging = false }
         } else if Self.isTouch, !session.isSelecting {
-            if session.target != .wholeRoom {
+            if session.target != .wholeRoom && (running || typeSize.isAccessibilitySize) {
                 Button("Whole room") { session.targetWholeRoom() }
                     .accessibilityIdentifier("target-whole-room")
             }
@@ -1325,6 +1397,7 @@ struct DirectionARoomField: View {
     var moveLight: ((String, PlanAnchor) -> Void)? = nil
     var wholeRoom = false
     var guide: RoomGuide? = nil
+    var showsGuide = false
     var mirrorGuide = false
     @AppStorage(AppPreferenceKey.subduedLighting) private var subdued = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1356,21 +1429,23 @@ struct DirectionARoomField: View {
             ZStack {
                 stageFloor(size: geometry.size, horizontalInset: horizontalInset,
                            verticalInset: verticalInset, compact: compactWidth, condensed: condensed)
-                if let guide, !compactWidth || usesBlueprint {
+                if let guide, showsGuide || usesBlueprint {
                     RoomBlueprint(guide: guide, mirrored: mirrorGuide)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
                 roomGrid
-                    .opacity(compactWidth && !usesBlueprint ? 0 : 0.56)
+                    .opacity(!showsGuide && !usesBlueprint ? 0 : 0.56)
                     .clipShape(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous))
                     .allowsHitTesting(false)
                 spatialFieldWash(in: geometry.size, horizontalInset: horizontalInset, verticalInset: verticalInset)
-                    .opacity(subdued || reduceTransparency || contrast == .increased ? 0.12 : 1)
+                    .opacity(subdued || contrast == .increased ? 0.12 : reduceTransparency ? 0.58 : 1)
                     .clipShape(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous))
-                RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous)
-                    .stroke(compactWidth && !usesBlueprint ? Color.clear : Polar.wall, lineWidth: 1)
-                    .allowsHitTesting(false)
+                if guide == nil {
+                    RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous)
+                        .stroke(Polar.wall, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
                 roomDetails
                     .allowsHitTesting(false)
 
@@ -1400,7 +1475,7 @@ struct DirectionARoomField: View {
                         select: { if let tapLight { tapLight(light.id) } else { toggle(light.id) } },
                         open: openLight.map { handler -> () -> Void in { handler(light.id) } }
                     )
-                    .frame(width: dense ? 44 : nodeWidth(for: light, compact: compactWidth),
+                    .frame(width: dense ? 44 : labelWidth(for: light, size: geometry.size, compact: compactWidth),
                            height: Self.nodeHeight(condensed: condensed, dense: dense))
                     .position(x: center.x + offset.width, y: center.y + offset.height)
                     .modifier(ArrangeGesture(
@@ -1456,7 +1531,7 @@ struct DirectionARoomField: View {
                         let modifiers = NSEvent.modifierFlags
                         marqueeMode = modifiers.contains(.shift) || modifiers.contains(.command)
                             ? .extend : .replace
-                        marqueeBase = selection
+                        marqueeBase = wholeRoom ? [] : selection
                         marqueeStart = value.startLocation
                     }
                     marqueeEnd = value.location
@@ -1582,8 +1657,8 @@ struct DirectionARoomField: View {
                         .fill(
                             RadialGradient(
                                 colors: [
-                                    primaryColor.opacity(0.68 * max(0.2, light.brightness)),
-                                    secondaryColor.opacity(0.24 * max(0.2, light.brightness)),
+                                    primaryColor.opacity(0.75 * max(0.2, light.brightness).squareRoot()),
+                                    secondaryColor.opacity(0.28 * max(0.2, light.brightness).squareRoot()),
                                     Color.clear
                                 ],
                                 center: .center,
@@ -1649,6 +1724,21 @@ struct DirectionARoomField: View {
         }
         .padding(18)
         .accessibilityHidden(true)
+    }
+
+    /// Give neighbouring labels in one plan row a real gap. Never move a
+    /// fixture to make the label fit. Its full name stays in the list.
+    private func labelWidth(for light: LightDevice, size: CGSize, compact: Bool) -> CGFloat {
+        let preferred = nodeWidth(for: light, compact: compact)
+        guard !compact else { return preferred }
+        let anchor = room.anchor(for: light.id)
+        let distances = lights.compactMap { other -> CGFloat? in
+            guard other.id != light.id else { return nil }
+            let p = room.anchor(for: other.id)
+            guard abs(p.y - anchor.y) * (size.height - 92) < 50 else { return nil }
+            return CGFloat(abs(p.x - anchor.x)) * (size.width - 108)
+        }
+        return min(preferred, max(54, (distances.min() ?? preferred + 6) - 6))
     }
 
     private func nodeWidth(for light: LightDevice, compact: Bool) -> CGFloat {
@@ -2024,6 +2114,13 @@ private struct RoomSelectionInspector: View {
     let wholeRoom: Bool
     let reset: () -> Void
     @State private var editingColour = false
+    @State private var pendingOutput: OutputChange?
+    @State private var confirmingReplacement = false
+
+    private enum OutputChange {
+        case white(Int)
+        case colour(Color)
+    }
     let compose: () -> Void
     let edit: (String) -> Void
     @StateObject private var output: RoomOutputState
@@ -2061,15 +2158,21 @@ private struct RoomSelectionInspector: View {
                         .foregroundStyle(Polar.select)
                         .buttonStyle(.plain)
                         .frame(minHeight: PolarTouch.minimum)
+                        .contentShape(Rectangle())
+                        .accessibilityIdentifier("inspector-whole-room")
                 }
             }
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title)
+                    Text(wholeRoom && !targets.isEmpty ? "Whole room" : title)
                         .font(.polarDisplay(22, weight: .bold))
                         .fixedSize(horizontal: false, vertical: true)
-                    if targets.count == 1, let light = targets.first {
-                        Text(LightPageModel.resolve(light).modelLine)
+                    if wholeRoom && !targets.isEmpty {
+                        Text("\(targets.filter { $0.isOn && !$0.isStale }.count) of \(targets.count) on")
+                            .font(.polarUI(13)).foregroundStyle(Polar.meter)
+                    } else if targets.count == 1, let light = targets.first {
+                        let model = LightPageModel.resolve(light).modelLine
+                        Text(model.isEmpty ? light.brand.displayName : model)
                             .font(.polarUI(13)).foregroundStyle(Polar.meter)
                     } else if !wholeRoom && !targets.isEmpty {
                         Text(targets.map(\.label).joined(separator: " + "))
@@ -2079,7 +2182,7 @@ private struct RoomSelectionInspector: View {
                 }
                 Spacer(minLength: 0)
                 if showsPrimaryControls && !targets.isEmpty {
-                    RoomPowerButtons(targets: targets, targetName: title)
+                    RoomPowerButtons(output: output, targets: targets, targetName: title)
                 }
             }
             if targets.isEmpty {
@@ -2087,7 +2190,7 @@ private struct RoomSelectionInspector: View {
                     .font(.polarUI(13)).foregroundStyle(Polar.meter)
             } else {
                 if showsPrimaryControls {
-                    RoomBrightnessSlider(targets: targets, targetName: title)
+                    RoomBrightnessSlider(output: output, targets: targets, targetName: title)
                 }
                 Picker("Output", selection: $editingColour) {
                     Text("White").tag(false)
@@ -2128,6 +2231,13 @@ private struct RoomSelectionInspector: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .confirmationDialog("Replace the layout on \(title)?", isPresented: $confirmingReplacement,
+                            titleVisibility: .visible, presenting: pendingOutput) { change in
+            Button("Use one colour", role: .destructive) { send(change) }
+            Button("Keep layout", role: .cancel) {}
+        } message: { _ in
+            Text("This changes the selected lights to a solid colour. Open Light details to edit individual zones instead.")
+        }
         .alert("Rename light", isPresented: Binding(
             get: { renamingFixtureID != nil },
             set: { if !$0 { renamingFixtureID = nil } }
@@ -2145,6 +2255,27 @@ private struct RoomSelectionInspector: View {
         }
     }
 
+    /// Brightness and power are independent. A solid output, however,
+    /// can replace an active strip, matrix or panel design.
+    private func request(_ change: OutputChange) {
+        let replacesLayout = targets.contains { light in
+            let state = manager.snapshot(light)
+            return state.segments != nil || state.matrix != nil || state.nanoleafDesign != nil
+        }
+        guard replacesLayout else { send(change); return }
+        pendingOutput = change
+        confirmingReplacement = true
+    }
+
+    private func send(_ change: OutputChange) {
+        switch change {
+        case .white(let kelvin):
+            manager.setKelvin(deviceIDs: ids, kelvin: kelvin)
+        case .colour(let color):
+            manager.setColor(deviceIDs: ids, color: color)
+        }
+    }
+
     private var colourControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -2152,14 +2283,14 @@ private struct RoomSelectionInspector: View {
                 Spacer()
                 ColorPicker("Output colour", selection: Binding(
                     get: { targets.first?.color ?? .white },
-                    set: { manager.setColor(deviceIDs: ids, color: $0) }
+                    set: { request(.colour($0)) }
                 ), supportsOpacity: false)
                 .polarColorWell(targets.first?.color ?? .white, width: 44, height: max(24, PolarTouch.minimum))
                 .accessibilityLabel("Output colour of \(title)")
             }
             PolarFlow(spacing: 5) {
                 ForEach(Self.accents, id: \.name) { swatch in
-                    Button { manager.setColor(deviceIDs: ids, color: swatch.color) } label: {
+                    Button { request(.colour(swatch.color)) } label: {
                         Circle().fill(swatch.color).frame(width: 28, height: 28)
                             .frame(minWidth: PolarTouch.minimum, minHeight: PolarTouch.minimum)
                             .contentShape(Rectangle())
@@ -2191,7 +2322,7 @@ private struct RoomSelectionInspector: View {
                     }
                     RoomValueField(label: "White point of \(title) in kelvin",
                                    value: Int(averageKelvin), range: range, unit: "K") {
-                        manager.setKelvin(deviceIDs: ids, kelvin: $0)
+                        request(.white($0))
                     }
                     #else
                     Text(kelvinValueLabel).font(.polarMono(12))
@@ -2199,14 +2330,18 @@ private struct RoomSelectionInspector: View {
                 }
             }
             if let range = shared.range {
-                Slider(value: Binding(
-                    get: { min(Double(range.upperBound), max(Double(range.lowerBound), averageKelvin)) },
-                    set: { manager.setKelvin(deviceIDs: ids, kelvin: Int($0)) }
-                ), in: Double(range.lowerBound)...Double(range.upperBound), step: 100)
-                .tint(Polar.amber)
-                .frame(minHeight: PolarTouch.minimum)
-                .accessibilityLabel("White point of \(title)")
-                .accessibilityValue(kelvinValueLabel)
+                LumenFader(
+                    label: "White point of \(title)",
+                    value: Binding(
+                        get: { min(Double(range.upperBound), max(Double(range.lowerBound), averageKelvin)) },
+                        set: { request(.white(Int($0))) }
+                    ),
+                    range: Double(range.lowerBound)...Double(range.upperBound),
+                    step: 100,
+                    track: .kelvin,
+                    format: { _ in kelvinValueLabel },
+                    showsHeader: false
+                )
                 HStack {
                     Text(LightTemperature.label(range.lowerBound))
                     Spacer()
@@ -2240,7 +2375,7 @@ private struct RoomSelectionInspector: View {
             let zoneLimit = profile.simultaneousZoneLimit ?? 2
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Lamp zones")
+                    Text("Lamp zones · changes immediately")
                         .font(LumenType.instrumentLabel(size: 10))
                         .tracking(1)
                         .foregroundStyle(Lumen.meter)
@@ -2488,13 +2623,35 @@ private struct LookShelf: View {
     }
 
     private var shelfButtons: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button("See all", action: seeAll)
                 .font(.polarUI(14, weight: .medium))
                 .foregroundStyle(Polar.select)
                 .buttonStyle(.plain)
                 .frame(minHeight: PolarTouch.minimum)
                 .accessibilityLabel("See all Looks")
+            Menu {
+                LightingThemeCategoryMenuContent { theme in
+                    _ = manager.startLookPreview(
+                        theme, deviceIDs: ids, in: .room(room.id), transitionDuration: 1.2,
+                        owner: .shelf(roomID: room.id)
+                    )
+                }
+            } label: {
+                Image(systemName: "swatchpalette")
+                    .font(.polarUI(16, weight: .medium))
+                    .frame(width: max(30, PolarTouch.minimum), height: max(30, PolarTouch.minimum))
+                    .contentShape(Rectangle())
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Color themes")
+            .desktopHelp("Preview a theme without saving a Look")
+            .accessibilityHint("Previews on \(targetTitle). You can keep it or restore the lights.")
+            .disabled(ids.isEmpty)
             Button(action: compose) {
                 Image(systemName: "plus")
                     .font(.polarUI(15, weight: .semibold))
@@ -2525,7 +2682,7 @@ private struct LookShelf: View {
             .foregroundStyle(Color.white)
             .shadow(color: Color.black.opacity(0.8), radius: 2, y: 1)
             .padding(9)
-            .frame(width: width, height: typeSize.isAccessibilitySize ? 112 : 76, alignment: .leading)
+            .frame(width: width, height: typeSize.isAccessibilitySize ? 124 : 76, alignment: .leading)
             .background(LookArtwork(colors: theme?.colors.prefix(4).map(\.color) ?? [], symbol: template.symbol))
             .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -2561,21 +2718,6 @@ private struct LookShelf: View {
                         ForEach(RoomLookTemplate.everyday) { template in
                             quickLook(template, width: width)
                         }
-                        Menu {
-                            LightingThemeCategoryMenuContent { theme in
-                                _ = manager.startLookPreview(
-                                    theme, deviceIDs: ids, in: .room(room.id), transitionDuration: 1.2,
-                                    owner: .shelf(roomID: room.id)
-                                )
-                            }
-                        } label: {
-                            Label("Color themes", systemImage: "swatchpalette")
-                        }
-                        .buttonStyle(RoomLookButtonStyle())
-                        .help("Preview a theme without saving a Look")
-                        .accessibilityHint("Previews on \(targetTitle). You can keep it or restore the lights.")
-                        .disabled(ids.isEmpty)
-
                         ForEach(roomLooks) { look in
                             let reached = ids.intersection(look.snapshots.keys).count
                             HStack(spacing: 0) {
@@ -2614,7 +2756,7 @@ private struct LookShelf: View {
                     }
                 }
             }
-            .frame(height: typeSize.isAccessibilitySize ? 112 : 76)
+            .frame(height: typeSize.isAccessibilitySize ? 124 : 76)
         }
         .padding(.horizontal, PolarTouch.minimum > 0 ? 4 : 18)
         .padding(.vertical, 10)

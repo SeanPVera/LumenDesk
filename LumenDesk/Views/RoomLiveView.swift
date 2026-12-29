@@ -213,6 +213,8 @@ struct RoomLiveView: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: geometry.size.width * 0.7)
                 }
+                .padding(12)
+                .background(Polar.stage.opacity(0.94), in: RoundedRectangle(cornerRadius: 14))
             }
             .clipShape(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous)
@@ -232,6 +234,9 @@ struct RoomLiveView: View {
             if let failure { failureCard(failure) }
             sourcePicker
             if isRunning { LiveInputStatus(controller: manager.musicModeController) }
+            if manager.liveShows.contains(where: { $0.scope != scope }) {
+                sharedRooms
+            }
 
             PolarSectionLabel("Response in \(room.name)").padding(.top, 6)
             ForEach(RoomLiveResponse.allCases) { item in responseRow(item) }
@@ -242,6 +247,28 @@ struct RoomLiveView: View {
         }
         .padding(PolarSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var sharedRooms: some View {
+        let shows = manager.liveShows
+        return VStack(alignment: .leading, spacing: 8) {
+            PolarSectionLabel("Shared source")
+            if let sourceName = shows.first?.sourceName {
+                Label(sourceName, systemImage: "waveform").font(.polarUI(14, weight: .semibold))
+            }
+            ForEach(shows, id: \.scope) { roomShow in
+                let response = manager.musicPreset(for: roomShow.scope)
+                let name = RoomLiveResponse.allCases.first { $0.preset == response }?.rawValue ?? response.displayName
+                HStack {
+                    Text(manager.scopeDisplayName(roomShow.scope))
+                    Spacer(minLength: 6)
+                    Text(name).foregroundStyle(Polar.meter)
+                }
+                .font(.polarUI(13))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .polarPanel(fill: Polar.desk, padding: 12)
     }
 
     private var sourcePicker: some View {
@@ -580,9 +607,9 @@ struct RoomLiveView: View {
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Studio sync & choreography")
+                    Text("Soundcheck")
                         .font(.polarUI(13, weight: .semibold))
-                    Text("Light timing, flash safety, light roles and sweep direction")
+                    Text("Presets, timing, flash safety, light roles and sweep direction")
                         .font(LumenType.body(size: 11))
                         .foregroundStyle(Lumen.meter)
                 }
@@ -710,11 +737,13 @@ private struct LiveInputStatus: View {
 /// One fixture's glow on the Live stage. Observes the light so the glow
 /// follows what a running session is doing to it.
 private struct LiveStageGlow: View {
+    @AppStorage(AppPreferenceKey.subduedLighting) private var subdued = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject var light: LightDevice
     let size: CGFloat
 
     var body: some View {
-        let lit = light.isOn && !light.isStale
+        let lit = light.isOn && !light.isStale && !subdued && !reduceTransparency
         ZStack {
             Circle()
                 .fill(RadialGradient(colors: [light.color.opacity(lit ? 0.30 * (0.4 + light.brightness * 0.6) : 0), .clear],

@@ -144,6 +144,14 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(session.target, .lights(["a"]), "The first tap picks one light rather than dropping one")
     }
 
+    func testPatternProtectionIncludesTheColourOfUnlitZones() {
+        let red = GoveeSegmentColor(hex: 0xFF0000)
+        let dimRed = GoveeSegmentColor(hex: 0xFF0000, brightness: 0.2, isOn: false)
+        let blue = GoveeSegmentColor(hex: 0x0000FF, isOn: false)
+        XCTAssertFalse(GoveeSegmentEditorView.hasPattern(GoveeSegmentState(colors: [red, dimRed])))
+        XCTAssertTrue(GoveeSegmentEditorView.hasPattern(GoveeSegmentState(colors: [red, blue])))
+    }
+
     func testPrecisionInputsRespectTargetLimits() {
         XCTAssertEqual(RoomValueInput.parse(" 2700 ", in: 2500...6500), 2700)
         XCTAssertNil(RoomValueInput.parse("1800", in: 2500...6500))
@@ -152,6 +160,15 @@ final class RoomSessionTests: XCTestCase {
             XCTAssertNil(RoomValueInput.parse(invalid, in: 1...100))
         }
         XCTAssertEqual(RoomValueInput.parse("100", in: 1...100), 100)
+    }
+
+    func testWorkspaceRespondsToWindowAndTextSize() {
+        let wide = CGSize(width: 790, height: 670)
+        XCTAssertTrue(RoomWorkspaceLayout.usesInspector(size: wide, accessibilityText: false))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: wide, accessibilityText: true))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: CGSize(width: 744, height: 1050), accessibilityText: false))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: CGSize(width: 844, height: 375), accessibilityText: false))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: CGSize(width: 375, height: 600), accessibilityText: false))
     }
 
     func testRoomFocusAndMembershipAreSeparate() {

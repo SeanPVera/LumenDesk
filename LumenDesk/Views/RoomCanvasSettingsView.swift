@@ -275,9 +275,14 @@ struct RoomCanvasSettingsView: View {
                         .tint(Polar.accentFill)
                 }
                 footnote("Reduces decorative motion. System accessibility settings remain authoritative.")
-                Toggle("Subdued lighting", isOn: $subduedLighting)
-                    .toggleStyle(.switch)
-                    .tint(Polar.accentFill)
+                HStack {
+                    Text("Subdued lighting")
+                    Spacer()
+                    Toggle("Subdued lighting", isOn: $subduedLighting)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .tint(Polar.accentFill)
+                }
                 footnote("Softens the glow on screen. The lights stay at their current levels.")
             }
             #if os(iOS)

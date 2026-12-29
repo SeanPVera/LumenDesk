@@ -187,6 +187,8 @@ extension Color {
 /// The Polar card: desk fill, a soft rule and generous radius. `glow` lays a
 /// faint coloured halo under hero panels that show a lit fixture.
 struct PolarPanelModifier: ViewModifier {
+    @AppStorage(AppPreferenceKey.subduedLighting) private var subdued = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var fill: Color = Polar.desk
     var radius: CGFloat = Polar.radiusPanel
     var glow: Color? = nil
@@ -199,7 +201,7 @@ struct PolarPanelModifier: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(shape.fill(fill))
             .overlay(shape.stroke(Polar.rule.opacity(0.9), lineWidth: 1))
-            .shadow(color: (glow ?? .clear).opacity(0.28), radius: 26)
+            .shadow(color: (glow ?? .clear).opacity(subdued || reduceTransparency ? 0 : 0.28), radius: 26)
     }
 }
 
@@ -909,7 +911,7 @@ struct RoomLightThumbnail: View {
             let lit = light.isOn && !light.isStale
             Circle()
                 .fill(lit ? light.color.mixed(with: .white, amount: 0.42) : Polar.wall)
-                .frame(width: 3, height: 3)
+                .frame(width: glow ? 3 : 4, height: glow ? 3 : 4)
                 .background {
                     if lit && glow {
                         Circle().fill(RadialGradient(colors: [light.color.opacity(0.4 + light.brightness * 0.5),
@@ -988,6 +990,8 @@ enum RoomGuide: String, CaseIterable {
     case bedroom = "Bedroom"
     case lounge = "Lounge"
     case studio = "Studio"
+
+    static func key(for roomID: UUID) -> String { "LumenDesk.guide.\(roomID.uuidString)" }
 }
 
 /// Scales only the drawing. A light keeps the same coordinates when this

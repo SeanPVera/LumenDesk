@@ -1068,6 +1068,20 @@ final class RoomCanvasRenderTests: XCTestCase {
         try await capture("settings-network", RoomCanvasSettingsView(initialTab: .network),
                           manager, width: 640, height: 620)
         let room = try XCTUnwrap(manager.rooms.first)
+        // Exercise the real guide preference and focused inspector without
+        // entering a design into the user's workspace or changing an anchor.
+        let guideSuite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: guideSuite))
+        defer { preferences.removePersistentDomain(forName: guideSuite) }
+        preferences.set(RoomGuide.bedroom.rawValue, forKey: RoomGuide.key(for: room.id))
+        let session = RoomCanvasSessionStore()
+        let fixtures = manager.devices(in: room)
+        session.select(room, devices: fixtures)
+        let focus = try XCTUnwrap(fixtures.first { !$0.isStale && $0.isOn })
+        session.chooseLight(focus.id, extending: false)
+        try await capture("room-furnished", RoomCanvasWorkspace(room: room, session: session)
+            .defaultAppStorage(preferences), manager, width: 1062, height: 800)
+
         try await capture("look-composer-680", LookComposerView(
             room: room
         ), manager, width: 680, height: 900)

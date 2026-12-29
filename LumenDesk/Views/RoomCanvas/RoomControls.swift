@@ -59,14 +59,14 @@ struct RoomControlDock: View {
                     .accessibilityIdentifier("room-dock-open")
                 }
                 if !targets.isEmpty {
-                    RoomPowerButtons(targets: targets, targetName: title)
+                    RoomPowerButtons(output: output, targets: targets, targetName: title)
                 }
             }
             if targets.isEmpty {
                 Button("Control the whole room", action: targetWholeRoom)
                     .buttonStyle(PolarButtonStyle(kind: .quiet))
             } else {
-                RoomBrightnessSlider(targets: targets, targetName: title, large: true)
+                RoomBrightnessSlider(output: output, targets: targets, targetName: title, large: true)
             }
             if let jump {
                 HStack(spacing: 10) {
@@ -107,6 +107,7 @@ struct RoomControlDock: View {
 /// in one step, with both commands still available from the menu.
 struct RoomPowerButtons: View {
     @EnvironmentObject private var manager: LightManager
+    @ObservedObject var output: RoomOutputState
     let targets: [LightDevice]
     let targetName: String
 
@@ -214,6 +215,7 @@ enum RoomValueInput {
 
 struct RoomBrightnessSlider: View {
     @EnvironmentObject private var manager: LightManager
+    @ObservedObject var output: RoomOutputState
     let targets: [LightDevice]
     let targetName: String
     var large = false
@@ -246,19 +248,27 @@ struct RoomBrightnessSlider: View {
                     .accessibilityHidden(true)
                 #endif
             }
-            Slider(value: Binding(
+            let brightness = Binding<Double>(
                 get: { min(1, max(0.01, level)) },
                 set: { manager.setBrightness(deviceIDs: ids, value: $0) }
-            ), in: 0.01...1)
-            .tint(large ? Color.white.opacity(0.36) : tint)
-            .padding(.horizontal, large ? 6 : 0)
-            .frame(minHeight: large ? 53 : PolarTouch.minimum)
-            .background {
-                if large { dimmerTrack }
-            }
-            .accessibilityLabel("Brightness of \(targetName)")
-            .accessibilityValue(valueLabel)
-            .accessibilityIdentifier("room-brightness")
+            )
+            #if os(macOS)
+            LumenFader(label: "Brightness of \(targetName)", value: brightness,
+                       range: 0.01...1, step: 0.01, track: .tint(tint),
+                       format: { _ in valueLabel }, showsHeader: false)
+                .accessibilityIdentifier("room-brightness")
+            #else
+            Slider(value: brightness, in: 0.01...1)
+                .tint(large ? Color.white.opacity(0.36) : tint)
+                .padding(.horizontal, large ? 6 : 0)
+                .frame(minHeight: large ? 53 : PolarTouch.minimum)
+                .background {
+                    if large { dimmerTrack }
+                }
+                .accessibilityLabel("Brightness of \(targetName)")
+                .accessibilityValue(valueLabel)
+                .accessibilityIdentifier("room-brightness")
+            #endif
         }
     }
 
@@ -431,6 +441,7 @@ struct NeedsAttentionStrip: View {
     let lights: [LightDevice]
     /// Where a controller is paired again. Nil where that is not on offer.
     let openSetup: (() -> Void)?
+    var limit: Int = 3
 
     private var troubled: [LightDevice] {
         lights.filter { RoomCanvasStatus.resolve($0, manager: manager) == .needsAttention }
@@ -446,9 +457,9 @@ struct NeedsAttentionStrip: View {
                         .foregroundStyle(Polar.attention)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(troubled.prefix(3)) { light in LightTroubleLine(light: light) }
-                        if troubled.count > 3 {
-                            Text("And \(troubled.count - 3) more.").font(.polarUI(12)).foregroundStyle(Polar.meter)
+                        ForEach(troubled.prefix(limit)) { light in LightTroubleLine(light: light) }
+                        if troubled.count > limit {
+                            Text("And \(troubled.count - limit) more.").font(.polarUI(12)).foregroundStyle(Polar.meter)
                         }
                     }
                 }
@@ -584,6 +595,7 @@ struct RoomStatusView: View {
     @Environment(\.dismiss) private var dismiss
     let room: Room
     let openSetup: () -> Void
+    let selectChanged: (Set<String>) -> Void
 
     private var currentRoom: Room { manager.rooms.first { $0.id == room.id } ?? room }
 
@@ -591,17 +603,26 @@ struct RoomStatusView: View {
         let lights = manager.devices(in: currentRoom)
         let missing = manager.missingFixtures(in: currentRoom)
         let summary = RoomStatusSummary(lights: lights, missing: missing, manager: manager)
+        let retryable = manager.retryableDeviceIDs(in: Set(lights.map(\.id)))
         let changed = Set(lights.map(\.id).filter { manager.externalChanges[$0] != nil })
         VStack(spacing: 0) {
             PolarSheetHeader(title: "\(currentRoom.name) status", detail: summary.respondingText ?? summary.title) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: PolarSpacing.md) {
-                    if !changed.isEmpty { ExternalChangeNotice(deviceIDs: changed, limit: .max) }
-                    NeedsAttentionStrip(lights: lights, openSetup: openSetup)
+                    if !changed.isEmpty {
+                        ExternalChangeNotice(deviceIDs: changed, limit: .max)
+                        Button("Select changed lights") {
+                            selectChanged(changed)
+                            dismiss()
+                        }
+                        .buttonStyle(PolarButtonStyle(kind: .quiet))
+                        .accessibilityHint("Aims room controls at just the lights changed elsewhere")
+                    }
+                    NeedsAttentionStrip(lights: lights, openSetup: openSetup, limit: .max)
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(lights) { light in
                             statusRow(name: light.label, status: RoomCanvasStatus.resolve(light, manager: manager), detail: nil)
-                            if manager.retryableDeviceIDs(in: [light.id]).contains(light.id) {
+                            if retryable.count > 1 && retryable.contains(light.id) {
                                 Button("Retry \(light.label) only") {
                                     manager.retryFailedChanges(deviceIDs: [light.id])
                                 }

@@ -467,12 +467,31 @@ struct LookComposerView: View {
 
     private func paletteButton(_ palette: ComposerPalette, isSelected: Bool) -> some View {
         Button { draft?.pick(palette) } label: {
-            HStack(spacing: 6) {
-                PaletteDots(palette: palette)
-                Text(palette.name).lineLimit(1)
+            HStack(spacing: 8) {
+                ZStack {
+                    LookArtwork(colors: palette.theme.colors.prefix(4).map(\.color),
+                                symbol: RoomLookTemplate.everyday.first { $0.themeID == palette.theme.id }?.symbol)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Polar.stage, Polar.chalk)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: 44, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(palette.name).font(.polarUI(13, weight: .semibold))
+                    PaletteDots(palette: palette)
+                }
+                .padding(.trailing, 7)
             }
+            .padding(5)
+            .background(Polar.raised, in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11)
+                .strokeBorder(isSelected ? Polar.select : Polar.rule, lineWidth: isSelected ? 2 : 1))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(PolarButtonStyle(kind: isSelected ? .selected : .quiet, compact: true))
+        .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help("Recolour the included lights with \(palette.name)")
     }
@@ -886,18 +905,20 @@ private struct ComposerStage: View {
             ZStack {
                 RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous)
                     .fill(Polar.stage)
+                RoomBlueprint(guide: .outline, mirrored: false)
+                    .padding(5)
                 PolarStageGrid(spacing: 28)
                     .stroke(Polar.wall.opacity(0.55), lineWidth: 0.5)
                     .clipShape(RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous))
                 ForEach(rows) { row in
                     let point = anchor(row.id)
                     GlowingOrb(color: row.color, level: row.level, isOn: row.isOn,
-                               silhouette: silhouette(row.id), size: 22)
+                               silhouette: silhouette(row.id), size: 26, showsLevel: true)
                         .position(x: 24 + (geometry.size.width - 48) * point.x,
                                   y: 24 + (geometry.size.height - 48) * point.y)
                 }
-                .opacity(lit ? 1 : 0.45)
-                .saturation(lit ? 1 : 0.7)
+                .opacity(lit ? 1 : 0.8)
+                .saturation(lit ? 1 : 0.9)
             }
             .overlay(RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous)
                 .stroke(Polar.ruleSoft, lineWidth: 1))

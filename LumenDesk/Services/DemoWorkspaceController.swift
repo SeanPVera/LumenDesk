@@ -26,6 +26,8 @@ struct LightRuntimeSnapshot {
 /// owns the workspace transitions and isolation decisions.
 @MainActor
 final class DemoWorkspaceController {
+    static let entryNotice = "Demo workspace is active. No physical lights will be changed."
+
     struct WorkspaceState {
         var devices: [LightDevice]
         var rooms: [Room]
@@ -298,7 +300,7 @@ final class DemoWorkspaceController {
         workspace.lastScanDate = nil
         workspace.scanResponseCount = 0
         workspace.statusMessage = "Demo workspace is active"
-        workspace.commandError = "Demo workspace is active. No physical lights will be changed."
+        workspace.commandError = Self.entryNotice
         workspace.commandErrorUndo = nil
 
         for device in workspace.devices where !device.isStale {

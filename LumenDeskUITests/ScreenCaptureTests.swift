@@ -17,6 +17,19 @@ final class ScreenCaptureTests: TouchTestCase {
         keep("default-14-landscape")
     }
 
+    func testMovieLookOnTheWholeRoom() {
+        openBedroom()
+        let before = value("light-row-Bedside")
+        tap("quick-look-movie")
+        wait("value != %@", before, for: "light-row-Bedside")
+        see("room-dismiss-summary").tap()
+        // A short phone may have scrolled to reach the shelf.
+        tap("orb-Bedside")
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+        settle(1)
+        keep("default-15-movie")
+    }
+
     func testScreensAtAVeryLargeTextSize() {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         captureEverything("large")
@@ -30,6 +43,10 @@ final class ScreenCaptureTests: TouchTestCase {
         keep("\(size)-01-rooms")
 
         openBedroom()
+        settle(0.6) // Allow the navigation push to finish before taking the picture.
+        let slider = see("room-brightness")
+        XCTAssertEqual(slider.elementType, .slider, "The room dimmer must remain an adjustable slider")
+        XCTAssertTrue(slider.isHittable)
         keep("\(size)-02-room")
         tap("light-row-\(long)")
         let row = see("light-row-\(long)").frame

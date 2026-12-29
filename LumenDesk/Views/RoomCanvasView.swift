@@ -430,6 +430,7 @@ struct RoomCanvasShellView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss")
+                    .accessibilityIdentifier("room-dismiss-summary")
                 }
                 .font(LumenType.body(size: 12, weight: .semibold))
                 .padding(.horizontal, 14)
@@ -901,7 +902,7 @@ struct RoomCanvasWorkspace: View {
                             }
                             planTools
                             if listOnly && !session.isArranging {
-                                ScrollView { lightList }
+                                ScrollView { lightList(wide: true) }
                                     .background(Polar.deck, in: RoundedRectangle(cornerRadius: 12))
                             } else {
                                 field(showsGuide: true)
@@ -921,7 +922,7 @@ struct RoomCanvasWorkspace: View {
                         VStack(spacing: 0) {
                             inspector(showsPrimaryControls: true)
                             Divider().overlay(Polar.rule)
-                            if !listOnly || session.isArranging { lightList }
+                            if !listOnly || session.isArranging { lightList(wide: true) }
                         }
                     }
                     .frame(width: min(344, max(280, width * 0.272)))
@@ -977,9 +978,9 @@ struct RoomCanvasWorkspace: View {
         .accessibilityHint("A visual guide. Changing it leaves the lights in place.")
     }
 
-    private var lightList: some View {
+    private func lightList(wide: Bool = false) -> some View {
         RoomLightList(lights: lights, missing: missing, session: session,
-                      style: Self.isTouch ? .focus : .checklist)
+                      style: Self.isTouch && !wide ? .focus : .checklist)
     }
 
     private var running: Bool { manager.liveShow(for: .room(currentRoom.id)) != nil }
@@ -1001,11 +1002,11 @@ struct RoomCanvasWorkspace: View {
                                 ))
                         }
                         if typeSize.isAccessibilitySize {
-                            lightList.id("lights")
+                            lightList().id("lights")
                             shelf
                         } else {
                             shelf
-                            lightList.id("lights")
+                            lightList().id("lights")
                         }
                         inspector(showsPrimaryControls: running)
                             .background(Polar.desk, in: RoundedRectangle(cornerRadius: Polar.radiusCard, style: .continuous))
@@ -1635,7 +1636,7 @@ struct DirectionARoomField: View {
     }
 
     private func spatialFieldWash(in size: CGSize, horizontalInset: CGFloat, verticalInset: CGFloat) -> some View {
-        let radius = max(110, min(size.width, size.height) * 0.56)
+        let radius = max(94, min(size.width, size.height) * (size.width < 520 ? 0.44 : 0.56))
         return ZStack {
             ForEach(lights) { light in
                 if light.isOn && !light.isStale {
@@ -1956,7 +1957,7 @@ private struct FixtureCanvasNode: View {
 /// position away.
 private struct RoomLightList: View {
     enum Style {
-        /// Desktop: a checkbox adds and removes the light.
+        /// Wide layouts give membership its own control beside the name.
         case checklist
         /// Touch: a tap aims the controls at one light, and Select mode turns
         /// the same rows into a checklist.
@@ -1989,6 +1990,7 @@ private struct RoomLightList: View {
                     isSelected: session.selectedFixtureIDs.contains(light.id),
                     // The untouched whole-room default isn't a row of ticks.
                     showsCheckbox: style == .checklist || session.isSelecting,
+                    separateCheckbox: style == .checklist && !session.isSelecting,
                     marksFocus: session.target != .wholeRoom,
                     tap: { session.chooseLight(light.id, extending: extendsSelection) },
                     toggle: { session.chooseLight(light.id, extending: true) },
@@ -2021,6 +2023,7 @@ private struct RoomLightRow: View {
     @ObservedObject var light: LightDevice
     let isSelected: Bool
     let showsCheckbox: Bool
+    let separateCheckbox: Bool
     let marksFocus: Bool
     let tap: () -> Void
     let toggle: () -> Void
@@ -2031,24 +2034,21 @@ private struct RoomLightRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            #if os(macOS)
-            if showsCheckbox {
+        HStack(spacing: separateCheckbox && PolarTouch.minimum > 0 ? 2 : 10) {
+            if separateCheckbox {
                 Button(action: toggle) {
                     PolarCheckmark(isOn: isSelected && marksFocus)
-                        .frame(width: 26, height: 28)
+                        .frame(width: max(26, PolarTouch.minimum), height: max(28, PolarTouch.minimum))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Include \(light.label)")
+                .accessibilityIdentifier("include-light-\(light.label)")
                 .accessibilityValue(isSelected && marksFocus ? "Selected" : "Not selected")
             }
-            #endif
             Button(action: tap) {
                 HStack(spacing: 8) {
-                    #if os(iOS)
-                    if showsCheckbox { PolarCheckmark(isOn: isSelected) }
-                    #endif
+                    if showsCheckbox && !separateCheckbox { PolarCheckmark(isOn: isSelected) }
                     Circle()
                         .fill(light.isOn && !light.isStale ? light.color : Polar.raised)
                         .overlay(Circle().stroke(Polar.rule, lineWidth: 1))
@@ -2076,7 +2076,7 @@ private struct RoomLightRow: View {
             .accessibilityLabel(light.label)
             .accessibilityValue(output)
             #if os(iOS)
-            .accessibilityHint(showsCheckbox ? "Adds or removes this light" : "Aims the controls at just this light")
+            .accessibilityHint(showsCheckbox && !separateCheckbox ? "Adds or removes this light" : "Aims the controls at just this light")
             #else
             .desktopHelp("Click to focus. Command-click to add or remove.")
             #endif
@@ -2084,7 +2084,7 @@ private struct RoomLightRow: View {
             .accessibilityAction(named: "Open light page", open)
             .accessibilityIdentifier("light-row-\(light.label)")
             #if os(iOS)
-            if !showsCheckbox {
+            if !showsCheckbox || separateCheckbox {
                 Button(action: open) {
                     Image(systemName: "chevron.right")
                         .font(.polarUI(13, weight: .semibold))
@@ -2610,10 +2610,11 @@ private struct LookShelf: View {
             Text("Looks")
                 .font(LumenType.display(size: 18, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
-            Text(ids.isEmpty ? "No lights selected" : "Applies to \(targetTitle)")
+            Text(ids.isEmpty ? "No lights selected" : targetTitle)
                 .font(LumenType.body(size: 12))
                 .foregroundStyle(Lumen.meter)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(ids.isEmpty ? "No lights selected" : "Applies to \(targetTitle)")
                 .accessibilityIdentifier("shelf-target")
             if ids.isEmpty {
                 Button("Use the whole room", action: targetWholeRoom)
@@ -2692,6 +2693,7 @@ private struct LookShelf: View {
         .buttonStyle(.plain)
         .disabled(ids.isEmpty || theme == nil)
         .accessibilityLabel("Apply \(template.name) to \(targetTitle)")
+        .accessibilityIdentifier("quick-look-\(template.id)")
     }
 
     var body: some View {

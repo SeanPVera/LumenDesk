@@ -58,6 +58,20 @@ final class RoomSmokeTests: TouchTestCase {
         XCTAssertTrue(look.waitForExistence(timeout: patience), "The saved Look didn't survive the relaunch")
     }
 
+    func testQuickLookStaysOnTheFocusedLight() {
+        launch("bedroom")
+        tap("room-row-Bedroom")
+        tap("orb-Bedside")
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+        let before = value("light-row-Bedside")
+        let others = ["Lamp", "Shelf", "Strip", "Reading lamp behind the big green armchair by the window"]
+        let untouched = others.map { value("light-row-\($0)") }
+        tap("quick-look-movie")
+        wait("value != %@", before, for: "light-row-Bedside")
+        XCTAssertEqual(others.map { value("light-row-\($0)") }, untouched)
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+    }
+
     func testGroupFocusAndReturnToWholeRoom() {
         launch("bedroom")
         tap("room-row-Bedroom")

@@ -235,6 +235,7 @@ struct RoomBrightnessSlider: View {
                 Text(mixed ? "Brightness · average" : "Brightness")
                     .font(.polarUI(14, weight: .medium))
                     .foregroundStyle(Polar.chalk)
+                    .accessibilityHidden(true)
                 Spacer(minLength: 0)
                 #if os(macOS)
                 RoomValueField(label: "Brightness of \(targetName) in percent",
@@ -258,16 +259,19 @@ struct RoomBrightnessSlider: View {
                        format: { _ in valueLabel }, showsHeader: false)
                 .accessibilityIdentifier("room-brightness")
             #else
-            Slider(value: brightness, in: 0.01...1)
-                .tint(large ? Color.white.opacity(0.36) : tint)
-                .padding(.horizontal, large ? 6 : 0)
-                .frame(minHeight: large ? 53 : PolarTouch.minimum)
-                .background {
-                    if large { dimmerTrack }
-                }
-                .accessibilityLabel("Brightness of \(targetName)")
-                .accessibilityValue(valueLabel)
-                .accessibilityIdentifier("room-brightness")
+            // Put semantics on the native control. Labelling a decorated
+            // container makes the compact dimmer a generic accessibility
+            // element instead of an adjustable slider.
+            ZStack {
+                if large { dimmerTrack.frame(height: 53) }
+                Slider(value: brightness, in: 0.01...1)
+                    .tint(large ? Color.white.opacity(0.36) : tint)
+                    .accessibilityLabel("Brightness of \(targetName)")
+                    .accessibilityValue(valueLabel)
+                    .accessibilityIdentifier("room-brightness")
+                    .frame(minHeight: large ? 53 : PolarTouch.minimum)
+                    .padding(.horizontal, large ? 6 : 0)
+            }
             #endif
         }
     }

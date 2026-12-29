@@ -72,7 +72,7 @@ class TouchTestCase: XCTestCase {
     /// these is on top of it, and the tap then lands on the bar.
     private static let bottomBars: [String: Set<String>] = [
         "room-dock": ["room-dock", "room-dock-title", "room-dock-open", "room-power-on", "room-power-off",
-                      "room-brightness"],
+                      "room-brightness", "room-dock-whole", "room-dock-lights", "room-dock-controls"],
         "composer-preview": ["composer-preview", "composer-preview-status"],
         "setup-continue": ["setup-continue"],
         "live-start": ["live-start"],

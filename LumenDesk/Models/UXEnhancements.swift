@@ -204,6 +204,7 @@ enum MenuBarScope: String, CaseIterable, Identifiable {
 }
 
 enum AppPreferenceKey {
+    static let subduedLighting = "LumenDesk.subduedLighting.v1"
     static let quietInterface = "LumenDesk.quietInterface.v1"
     static let confirmationPolicy = "LumenDesk.confirmationPolicy.v1"
     static let menuBarScope = "LumenDesk.menuBarScope.v1"

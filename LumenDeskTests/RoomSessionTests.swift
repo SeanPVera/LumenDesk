@@ -144,7 +144,36 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(session.target, .lights(["a"]), "The first tap picks one light rather than dropping one")
     }
 
-    func testTheDesktopStillClicksToAddAndRemove() {
+    func testPrecisionInputsRespectTargetLimits() {
+        XCTAssertEqual(RoomValueInput.parse(" 2700 ", in: 2500...6500), 2700)
+        XCTAssertNil(RoomValueInput.parse("1800", in: 2500...6500))
+        XCTAssertNil(RoomValueInput.parse("9000", in: 2500...6500))
+        for invalid in ["", "0", "101", "-2", "62%", "3.5"] {
+            XCTAssertNil(RoomValueInput.parse(invalid, in: 1...100))
+        }
+        XCTAssertEqual(RoomValueInput.parse("100", in: 1...100), 100)
+    }
+
+    func testRoomFocusAndMembershipAreSeparate() {
+        let session = RoomCanvasSessionStore()
+        session.select(Room(name: "Bedroom", lightIDs: ["a", "b", "c"]), devices: lights("a", "b", "c"))
+        session.chooseLight("a", extending: false)
+        XCTAssertEqual(session.target, .lights(["a"]))
+        session.chooseLight("c", extending: true)
+        XCTAssertEqual(session.target, .lights(["a", "c"]))
+        session.chooseLight("b", extending: false)
+        XCTAssertEqual(session.target, .lights(["b"]))
+        session.chooseLight("b", extending: true)
+        XCTAssertEqual(session.target, .lights([]))
+        session.targetWholeRoom()
+        session.chooseLight("c", extending: true)
+        XCTAssertEqual(session.target, .lights(["c"]))
+        session.beginSelecting()
+        session.chooseLight("a", extending: false)
+        XCTAssertEqual(session.target, .lights(["a", "c"]))
+    }
+
+    func testExplicitCheckboxEditsAddAndRemove() {
         let session = RoomCanvasSessionStore()
         session.select(Room(name: "Bedroom", lightIDs: ["a", "b"]), devices: lights("a", "b"))
         session.selectNone()

@@ -17,19 +17,27 @@ is active.
   to the list. Wider windows keep the rooms and the open room side by side.
 - The live canvas shows literal fixture colour, output level, reachability, and
   relative placement. Saved lights keep their name and place before discovery
-  finds them, and the room says how many are responding.
+  finds them, and the room says how many are responding. Room thumbnails share
+  the plan's positions and colours. **Subdued lighting** in General softens
+  the screen glow without sending a command.
+- Wide rooms have **Plan** and **List** views. The optional Bedroom, Lounge
+  and Studio guides can be mirrored. These visual guides are local to this
+  device and never change placement, group membership or Look playback.
 - Selection exposes shared power, brightness, white point, and colour controls,
   and every control names who it changes. White point offers only what all the
   selected models can show, and says which light sets the limit.
-  - **iPhone and iPad:** tap a light to control just that one; its name, power
-    and brightness stay pinned below the page. Tap it again, or **Open**, for its
-    own page. **Select** picks several, **Whole room** goes back to all of them,
-    and **Arrange** lets you drag lights to where they are. Outside Arrange, a
-    drag that starts on a light scrolls the page.
-  - **macOS:** click a light to add or remove it. **All**, **None** and
-    **Invert** sit above the canvas; drag a box across empty floor to select
-    every light it touches, holding Shift or Command to add to the selection.
-    **Lights in room**, beside the canvas, lists every light with a checkbox.
+  - **iPhone and iPad** — Tap one light to focus it. Tap it again or use the
+    arrow to open its page. **Select** builds a group, **Whole room** returns
+    to all lights and **Arrange** moves them. The brightness arc shows each
+    light's level. A compact window keeps the controls below the page, with
+    **Lights** and **Colour** shortcuts where space permits. Large text puts
+    the list first. While Live runs, Stop and restore stays in reach.
+  - **macOS** — Click to focus a light, double-click to open its page, and use
+    Command-click or the checkboxes to build a group. Drag a box across the
+    floor to select lights, holding Shift or Command to extend the selection.
+    **All**, **None** and **Invert** are also available. Enter an exact
+    percentage or white point and press Return to send it. Leaving the field
+    cancels an unfinished edit.
   - **None** means none: nothing changes until you choose a light or the whole
     room again.
 - Segment, matrix, and panel tools appear only for a fixture with that
@@ -39,8 +47,8 @@ is active.
 - Status is explicit: **Waiting for a reading**, **Pending**, **Sent, not
   confirmed**, **Confirmed**, **Changed elsewhere**, or **Needs attention**.
   Confirmed is only ever earned by a reading from the light that shows what was
-  asked; layouts a light cannot report stay Sent. A room with a mixture shows
-  the count of each. Every state uses wording, a symbol, and colour.
+  asked; layouts a light cannot report stay Sent. Open room status to see the breakdown
+  and retry a failed change on an individual light. Every state uses wording, a symbol, and colour.
 - **Check connection** asks a light whether it is there. **Retry failed
   changes** sends a lost change again, only to the lights it failed on. The app
   shows what a light last reported apart from what it was asked for.

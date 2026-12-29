@@ -53,6 +53,9 @@ struct LightPageView: View {
         .background(Polar.stage)
         .foregroundStyle(Polar.chalk)
         .navigationTitle(device.label)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .onExitCommandCompat(perform: close)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(device.label) light page")
@@ -221,7 +224,7 @@ struct LightPageHeader: View {
     private func identity(wraps: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(device.label)
-                .font(.polarDisplay(28, weight: .bold))
+                .font(.polarDisplay(21, weight: .bold))
                 .lineLimit(wraps ? nil : 1)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -287,8 +290,8 @@ struct ColorBulbControls: View {
                 controls.frame(minWidth: 360)
             }
             VStack(spacing: PolarSpacing.md) {
-                hero
                 controls
+                if let variant { variantChips(current: variant) }
             }
         }
         .onAppear { kelvin = Double(device.kelvin) }
@@ -314,7 +317,7 @@ struct ColorBulbControls: View {
             Text("Template for Mini · A19 · Color 800")
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
-            HStack(spacing: 6) {
+            PolarFlow(spacing: 6) {
                 ForEach(LIFXBulbVariant.allCases, id: \.rawValue) { item in
                     Text(item.chipLabel)
                         .font(.polarMono(12, weight: item == current ? .bold : .medium))

@@ -183,23 +183,16 @@ struct LooksLibraryView: View {
                           apply: @escaping () -> Void) -> some View {
         Button(action: apply) {
             VStack(alignment: .leading, spacing: PolarSpacing.sm) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Polar.stage)
-                    ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
-                        Circle()
-                            .fill(RadialGradient(colors: [color.opacity(0.95), color.opacity(0)],
-                                                 center: .center, startRadius: 2, endRadius: 46))
-                            .frame(width: 92, height: 92)
-                            .offset(x: CGFloat(index) * 36 - CGFloat(colors.count - 1) * 18,
-                                    y: index.isMultiple(of: 2) ? -6 : 8)
+                LookArtwork(colors: colors, symbol: symbol)
+                    .overlay(alignment: .topLeading) {
+                        if let symbol {
+                            Image(systemName: symbol)
+                                .font(.polarUI(18, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(12)
+                                .accessibilityHidden(true)
+                        }
                     }
-                    if let symbol {
-                        Image(systemName: symbol)
-                            .font(.polarUI(18, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.85))
-                    }
-                }
                 .frame(height: 96)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 Text(name)

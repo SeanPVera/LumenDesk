@@ -27,10 +27,10 @@ enum OrbSilhouette: Equatable {
     case pods       // string pods
     case panels     // Nanoleaf hexagons
 
-    /// SF Symbol drawn faintly inside the orb. Plain bulbs carry none.
+    /// The glyph stays readable even when the emitter is off.
     var glyph: String? {
         switch self {
-        case .bulb: return nil
+        case .bulb: return "lightbulb.fill"
         case .matrix: return "circle.grid.3x3.fill"
         case .strip: return "line.3.horizontal"
         case .curtain: return "rectangle.split.3x1"
@@ -75,16 +75,20 @@ struct GlowingOrb: View {
     var stale: Bool = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @Environment(\.colorSchemeContrast) private var contrast
+    @AppStorage(AppPreferenceKey.subduedLighting) private var subdued = false
+    var showsLevel = false
+
     private var lit: Bool { isOn && !stale }
     private var clampedLevel: Double { min(max(level, 0), 1) }
 
     var body: some View {
         ZStack {
-            if lit {
+            if lit && !subdued && !reduceTransparency && contrast != .increased {
                 // Wide, faint room glow.
                 Circle()
                     .fill(RadialGradient(
-                        colors: [color.opacity(reduceTransparency ? 0.22 : 0.42 * (0.35 + clampedLevel * 0.65)),
+                        colors: [color.opacity(0.42 * (0.35 + clampedLevel * 0.65)),
                                  color.opacity(0)],
                         center: .center,
                         startRadius: size * 0.35,
@@ -106,7 +110,7 @@ struct GlowingOrb: View {
             Circle()
                 .fill(lit
                       ? AnyShapeStyle(RadialGradient(
-                            colors: [color.mixed(with: .white, amount: 0.45), color,
+                            colors: [color.mixed(with: .white, amount: 0.76), color.mixed(with: .white, amount: 0.25),
                                      color.mixed(with: .black, amount: 0.12)],
                             center: UnitPoint(x: 0.38, y: 0.32),
                             startRadius: 0,
@@ -115,22 +119,51 @@ struct GlowingOrb: View {
                 .overlay(Circle().stroke(Color.white.opacity(lit ? 0.18 : 0.10), lineWidth: 1))
                 .frame(width: size, height: size)
                 .opacity(lit ? 0.6 + clampedLevel * 0.4 : 1)
-            if let glyph = silhouette.glyph, size >= 26 {
-                Image(systemName: glyph)
-                    .font(.system(size: size * 0.34, weight: .semibold))
-                    .foregroundStyle(lit ? Color.black.opacity(0.30) : Polar.meter.opacity(0.55))
+            if size >= 26 {
+                emitter
+                    .foregroundStyle(lit ? Polar.stage : Polar.meter)
+            }
+            if showsLevel {
+                Circle()
+                    .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                    .frame(width: size + 7, height: size + 7)
+                Circle()
+                    .trim(from: 0, to: lit ? CGFloat(clampedLevel) : 0)
+                    .stroke(.white, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: size + 7, height: size + 7)
             }
             if selected {
                 Circle()
-                    .stroke(Polar.select.opacity(0.28), lineWidth: 6)
+                    .stroke(Polar.stage.opacity(0.7), lineWidth: 4)
                     .frame(width: size + 16, height: size + 16)
                 Circle()
-                    .stroke(Polar.select, lineWidth: 2)
-                    .frame(width: size + 10, height: size + 10)
+                    .stroke(Color.white, lineWidth: 2)
+                    .frame(width: size + 16, height: size + 16)
             }
         }
         .frame(width: size + 18, height: size + 18)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var emitter: some View {
+        switch silhouette {
+        case .panels:
+            ZStack {
+                ForEach(0..<7, id: \.self) { cell in
+                    PolarHexagon()
+                        .frame(width: size * 0.19, height: size * 0.16)
+                        .offset(y: cell == 0 ? 0 : size * 0.19)
+                        .rotationEffect(.degrees(Double(cell) * 60))
+                }
+            }
+        case .strip:
+            Capsule().frame(width: size * 0.68, height: size * 0.11)
+        default:
+            Image(systemName: silhouette.glyph ?? "lightbulb.fill")
+                .font(.system(size: size * 0.48, weight: .medium))
+        }
     }
 }
 
@@ -837,5 +870,209 @@ extension View {
                     .allowsHitTesting(false)
             )
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+// MARK: - Rooms and Looks
+
+/// A miniature of the current room. Use the very same normalised anchors as
+/// the canvas, including when a light is off or has not answered yet.
+struct RoomLightThumbnail: View {
+    let room: Room
+    let lights: [LightDevice]
+    @AppStorage(AppPreferenceKey.subduedLighting) private var subdued = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frame = CGRect(origin: .zero, size: proxy.size).insetBy(dx: 5, dy: 5)
+            ZStack {
+                Polar.stage
+                ForEach(lights) { light in
+                    let anchor = room.anchor(for: light.id)
+                    ThumbnailPoint(light: light, glow: !subdued && !reduceTransparency)
+                        .position(x: frame.minX + frame.width * CGFloat(anchor.x),
+                                  y: frame.minY + frame.height * CGFloat(anchor.y))
+                }
+                Rectangle().inset(by: 3).stroke(Polar.meter.opacity(0.42), lineWidth: 0.6)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .accessibilityHidden(true)
+    }
+
+    private struct ThumbnailPoint: View {
+        @ObservedObject var light: LightDevice
+        let glow: Bool
+
+        var body: some View {
+            let lit = light.isOn && !light.isStale
+            Circle()
+                .fill(lit ? light.color.mixed(with: .white, amount: 0.42) : Polar.wall)
+                .frame(width: 3, height: 3)
+                .background {
+                    if lit && glow {
+                        Circle().fill(RadialGradient(colors: [light.color.opacity(0.4 + light.brightness * 0.5),
+                                                              light.color.opacity(0)],
+                                                     center: .center, startRadius: 1, endRadius: 13))
+                            .frame(width: 26, height: 26)
+                    }
+                }
+        }
+    }
+}
+
+/// Silhouettes for the four quick Looks. The sky and reflected light come
+/// from each actual palette. Saved Looks also work with a single colour.
+struct LookArtwork: View {
+    let colors: [Color]
+    var symbol: String?
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let first = colors.first ?? Polar.raised
+        let last = colors.last ?? first
+        ZStack {
+            LinearGradient(colors: [last.mixed(with: .black, amount: 0.55), first, last],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            GeometryReader { proxy in
+                let w = proxy.size.width
+                let h = proxy.size.height
+                RadialGradient(colors: [first.mixed(with: .white, amount: 0.6), first.opacity(0)],
+                               center: UnitPoint(x: 0.73, y: 0.12), startRadius: 0, endRadius: w * 0.68)
+                ForEach(0..<2, id: \.self) { layer in
+                    contour(width: w, height: h, offset: CGFloat(layer) * 0.19)
+                        .fill((layer == 0 ? (colors.dropFirst().first ?? last) : last)
+                            .mixed(with: .black, amount: 0.71).opacity(0.48))
+                }
+            }
+            LinearGradient(colors: [.black.opacity(0.26), .clear, .black.opacity(contrast == .increased ? 0.96 : 0.82)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+
+    private func contour(width w: CGFloat, height h: CGFloat, offset d: CGFloat) -> Path {
+        var path = Path()
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w * x, y: h * (y + d)) }
+        path.move(to: point(0, 1))
+        switch symbol {
+        case "book.closed.fill":
+            path.addLine(to: point(0, 0.11))
+            path.addQuadCurve(to: point(0.5, 0.53), control: point(0.26, 0.15))
+            path.addQuadCurve(to: point(1, 0.11), control: point(0.74, 0.15))
+        case "film.fill":
+            for (x, y) in [(0.0, 0.55), (0.25, 0.34), (0.42, 0.55), (0.76, 0.22), (1.0, 0.51)] {
+                path.addLine(to: point(x, y))
+            }
+        case "sun.max.fill":
+            path.addLine(to: point(0.14 + d * 1.7, 1))
+            path.addLine(to: point(0.46 + d * 1.7, -0.3))
+            path.addLine(to: point(0.68 + d * 1.7, -0.3))
+            path.addLine(to: point(0.36 + d * 1.7, 1))
+        default:
+            path.addLine(to: point(0, 0.61))
+            path.addCurve(to: point(1, 0.12), control1: point(0.36, 0.27), control2: point(0.55, 0.71))
+        }
+        path.addLine(to: point(1, 1))
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - Optional visual guide
+
+enum RoomGuide: String, CaseIterable {
+    case outline = "Outline"
+    case bedroom = "Bedroom"
+    case lounge = "Lounge"
+    case studio = "Studio"
+}
+
+/// Scales only the drawing. A light keeps the same coordinates when this
+/// layer is toggled, mirrored or removed.
+struct RoomBlueprint: View {
+    let guide: RoomGuide
+    let mirrored: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                floor(size).stroke(Polar.meter.opacity(0.52), lineWidth: 1.6)
+                details(size).stroke(Polar.meter.opacity(0.34), lineWidth: 1)
+            }
+            .scaleEffect(x: mirrored && guide != .outline ? -1 : 1, y: 1)
+        }
+    }
+
+    private func floor(_ size: CGSize) -> Path {
+        let w = size.width
+        let h = size.height
+        var p = Path()
+        p.move(to: CGPoint(x: 0.34 * w, y: h - 3))
+        p.addLine(to: CGPoint(x: 3, y: h - 3))
+        p.addLine(to: CGPoint(x: 3, y: 3))
+        p.addLine(to: CGPoint(x: w - 3, y: 3))
+        p.addLine(to: CGPoint(x: w - 3, y: h - 3))
+        p.addLine(to: CGPoint(x: 0.34 * w + min(0.14 * w, 0.27 * h), y: h - 3))
+        p.addRect(CGRect(x: 0.69 * w, y: 0, width: w * 0.19, height: 6))
+        p.addRect(CGRect(x: 0, y: h * 0.35, width: 6, height: h * 0.28))
+        return p
+    }
+
+    private func details(_ size: CGSize) -> Path {
+        let w = size.width
+        let h = size.height
+        let hinge = CGPoint(x: w * 0.34, y: h - 3)
+        let radius = min(0.14 * w, 0.27 * h)
+        var p = Path()
+        p.move(to: hinge)
+        p.addArc(center: hinge, radius: radius, startAngle: .degrees(-90), endAngle: .zero, clockwise: false)
+        func box(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ corner: CGFloat = 6) {
+            let rect = CGRect(x: w * x, y: h * y, width: w * width, height: h * height)
+            p.addRoundedRect(in: rect, cornerSize: CGSize(width: corner, height: corner))
+        }
+        func workstation() {
+            box(0.56, 0.81, 0.39, 0.16, 2)
+            box(0.62, 0.87, 0.11, 0.05, 1)
+            box(0.81, 0.84, 0.08, 0.09, 2)
+            box(0.62, 0.72, 0.11, 0.1, 12)
+        }
+        switch guide {
+        case .outline:
+            return p
+        case .bedroom:
+            box(0.23, 0.05, 0.37, 0.61, 10)
+            box(0.245, 0.09, 0.16, 0.13)
+            box(0.425, 0.09, 0.16, 0.13)
+            box(0.25, 0.26, 0.33, 0.37, 2)
+            box(0.25, 0.27, 0.33, 0.03, 2)
+            box(0.09, 0.05, 0.10, 0.16)
+            box(0.64, 0.05, 0.10, 0.16)
+            workstation()
+        case .lounge:
+            box(0.06, 0.48, 0.22, 0.44, 12)
+            box(0.08, 0.56, 0.15, 0.28, 12)
+            box(0.36, 0.44, 0.34, 0.19, 22)
+            box(0.26, 0.05, 0.49, 0.23, 12)
+            for i in 0..<3 { box(0.29 + CGFloat(i) * 0.145, 0.1, 0.14, 0.16) }
+        case .studio:
+            workstation()
+            box(0.05, 0.06, 0.18, 0.58)
+            box(0.25, 0.23, 0.1, 0.2, 12)
+            box(0.09, 0.18, 0.025, 0.29, 1)
+            box(0.16, 0.21, 0.04, 0.21, 1)
+        }
+        for i in 0..<5 { box(0.91, 0.32 + CGFloat(i) * 0.058, 0.07, 0.058, 1) }
+        for i in 0..<6 {
+            let center = CGPoint(x: w * 0.86, y: h * 0.135)
+            let r = min(w, h) * 0.075
+            let leaf = CGRect(x: -r * 0.42, y: -r, width: 0.84 * r, height: 2 * r)
+            let transform = CGAffineTransform(translationX: center.x, y: center.y).rotated(by: CGFloat(i) * .pi / 6)
+            p.addEllipse(in: leaf, transform: transform)
+        }
+        return p
     }
 }

@@ -206,9 +206,12 @@ final class RoomCanvasSessionStore: ObservableObject {
 
     // MARK: Target
 
-    /// One tap on a light in the room. On touch it aims the controls at just
-    /// that light; adding to a selection takes the explicit Select mode. The
-    /// desktop keeps click-to-toggle.
+    /// A click, tap or keyboard activation focuses one fixture. Explicit
+    /// membership edits start an empty group when the room is implicit.
+    func chooseLight(_ id: String, extending: Bool) {
+        tapLight(id, focuses: !extending || target == .wholeRoom)
+    }
+
     func tapLight(_ id: String, focuses: Bool) {
         if focuses, !isSelecting {
             target = .lights([id])

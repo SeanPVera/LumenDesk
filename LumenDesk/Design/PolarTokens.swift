@@ -2,49 +2,45 @@ import SwiftUI
 
 // MARK: - Polar Instrument tokens
 //
-// Source of truth: the Polar Instrument design system (stage #070B14,
-// desk #0F1624, accent #4F8CFF, mint #2EE6A6, chalk #EEF3FB; SF Pro Rounded
-// display, SF Pro Text UI, SF Mono numerics). Every other colour or type
-// decision in the app should resolve to a name in this file. `Lumen` in
-// `Theme.swift` re-exports these under the app's older semantic names.
+// Neutral chrome lets fixture colours stand apart from UI state.
+// Theme.swift maps the legacy colour names to these same tokens.
 
 enum Polar {
     // Surfaces, deepest first.
     /// App canvas and the Room Stage floor.
-    static let stage = Color(hex: 0x070B14)
+    static let stage = Color(hex: 0x10141B)
     /// Sidebar and window chrome, one step up from the stage.
-    static let deck = Color(hex: 0x0B111D)
+    static let deck = Color(hex: 0x171B22)
     /// Panels, header bars and sheets.
-    static let desk = Color(hex: 0x0F1624)
+    static let desk = Color(hex: 0x1B1F26)
     /// Cards and control wells.
-    static let raised = Color(hex: 0x182234)
+    static let raised = Color(hex: 0x282D36)
     /// Selected or hovered cards.
-    static let raisedHi = Color(hex: 0x1D2A42)
+    static let raisedHi = Color(hex: 0x303641)
     /// Stage geometry: grid and room walls.
-    static let wall = Color(hex: 0x243044)
+    static let wall = Color(hex: 0x3C4552)
 
     // Rules.
-    static let ruleSoft = Color(hex: 0x1C2638)
-    static let rule = Color(hex: 0x2A3850)
+    static let ruleSoft = Color(hex: 0x2A3039)
+    static let rule = Color(hex: 0x424A56)
 
     // Text.
     /// Primary text.
-    static let chalk = Color(hex: 0xEEF3FB)
+    static let chalk = Color(hex: 0xF5F6FA)
     /// Secondary text (AA on stage and desk).
-    static let meter = Color(hex: 0xA3B6CE)
+    static let meter = Color(hex: 0xB9C2CE)
 
     // Action and identity.
-    /// Focus, tints and accent text. Too light to carry white text (3.2:1),
-    /// so filled actions use `accentFill`.
-    static let accent = Color(hex: 0x4F8CFF)
-    /// The accent as a fill under white text: 4.8:1, and more when pressed.
-    static let accentFill = Color(hex: 0x2E6BE6)
-    /// The fill under a destructive action's `attention` text, 5.7:1.
+    /// Focus, tints and accent text. Filled actions use accentFill.
+    static let accent = Color(hex: 0x91C2FF)
+    /// Darker blue for white text on prominent controls.
+    static let accentFill = Color(hex: 0x245EC9)
+    /// Background for a destructive action.
     static let attentionFill = Color(hex: 0x291620)
     /// Secondary accent and the success glow.
-    static let mint = Color(hex: 0x2EE6A6)
+    static let mint = Color(hex: 0x72DFB3)
     /// Selection ring.
-    static let select = Color(hex: 0x7EB6FF)
+    static let select = Color(hex: 0xB0D4FF)
     /// Supporting hues for room identity dots and charts.
     static let violet = Color(hex: 0xA78BFA)
     static let coral = Color(hex: 0xFF8C6B)
@@ -53,8 +49,8 @@ enum Polar {
     // Status. Always shipped with a symbol and a word.
     static let confirm = mint
     static let pending = Color(hex: 0xF5C542)
-    static let changed = Color(hex: 0x8B9BB4)
-    static let attention = Color(hex: 0xFF5D6C)
+    static let changed = Color(hex: 0xB5BED2)
+    static let attention = Color(hex: 0xFF9884)
 
     /// Stable identity colour for the n-th room in the sidebar.
     static func roomTint(_ index: Int) -> Color {
@@ -109,9 +105,13 @@ extension Color {
 }
 
 extension Font {
-    /// SF Pro Rounded — titles, room names, light names.
+    /// Compact desktop titles and rounder touch headings.
     static func polarDisplay(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        #if os(macOS)
+        polar(size, weight: weight, design: .default)
+        #else
         polar(size, weight: weight, design: .rounded)
+        #endif
     }
 
     /// SF Pro Text — body, labels, chrome.

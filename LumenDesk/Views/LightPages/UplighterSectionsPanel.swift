@@ -27,6 +27,10 @@ struct UplighterSectionsPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.md) {
+            Label("Section controls change the lamp immediately.", systemImage: "bolt.circle")
+                .font(.polarUI(13, weight: .medium))
+                .foregroundStyle(Polar.pending)
+                .fixedSize(horizontal: false, vertical: true)
             modeRow
             let cards = Group {
                 sectionCard(.ripple)

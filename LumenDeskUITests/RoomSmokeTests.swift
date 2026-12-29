@@ -58,6 +58,40 @@ final class RoomSmokeTests: TouchTestCase {
         XCTAssertTrue(look.waitForExistence(timeout: patience), "The saved Look didn't survive the relaunch")
     }
 
+    func testQuickLookStaysOnTheFocusedLight() {
+        launch("bedroom")
+        tap("room-row-Bedroom")
+        tap("orb-Bedside")
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+        let before = value("light-row-Bedside")
+        let others = ["Lamp", "Shelf", "Strip", "Reading lamp behind the big green armchair by the window"]
+        let untouched = others.map { value("light-row-\($0)") }
+        tap("quick-look-movie")
+        wait("value != %@", before, for: "light-row-Bedside")
+        XCTAssertEqual(others.map { value("light-row-\($0)") }, untouched)
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+    }
+
+    func testGroupFocusAndReturnToWholeRoom() {
+        launch("bedroom")
+        tap("room-row-Bedroom")
+        tap("begin-select")
+        XCTAssertEqual(see("room-dock-title").label, "No lights selected")
+        XCTAssertFalse(element("room-brightness").exists)
+        tap("light-row-Bedside")
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+        tap("light-row-Lamp")
+        wait("label BEGINSWITH %@", "2 of ", for: "room-dock-title")
+        let untouched = value("light-row-Shelf")
+        see("room-brightness").adjust(toNormalizedSliderPosition: 0.2)
+        wait("value != %@", untouched, for: "light-row-Bedside")
+        XCTAssertEqual(value("light-row-Lamp"), value("light-row-Bedside"))
+        XCTAssertEqual(value("light-row-Shelf"), untouched)
+        tap("room-dock-whole")
+        wait("label BEGINSWITH %@", "Whole room", for: "room-dock-title")
+        XCTAssertTrue(see("begin-select").exists)
+    }
+
     func testARoomOpensEveryTimeItIsTapped() {
         launch("bedroom")
         for _ in 0..<2 {

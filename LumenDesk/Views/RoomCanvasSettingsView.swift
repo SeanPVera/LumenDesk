@@ -64,6 +64,7 @@ struct RoomCanvasSettingsView: View {
     enum Style { case toolbarTabs, pillTabs }
 
     @EnvironmentObject private var manager: LightManager
+    @AppStorage(AppPreferenceKey.subduedLighting) private var subduedLighting = false
     @AppStorage(AppPreferenceKey.quietInterface) private var quietInterface = false
     @AppStorage(AppPreferenceKey.confirmationPolicy) private var confirmationPolicy = ConfirmationPolicy.balanced.rawValue
     @AppStorage(AppPreferenceKey.audioPrivacyAcknowledged) private var audioAcknowledged = false
@@ -274,6 +275,15 @@ struct RoomCanvasSettingsView: View {
                         .tint(Polar.accentFill)
                 }
                 footnote("Reduces decorative motion. System accessibility settings remain authoritative.")
+                HStack {
+                    Text("Subdued lighting")
+                    Spacer()
+                    Toggle("Subdued lighting", isOn: $subduedLighting)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .tint(Polar.accentFill)
+                }
+                footnote("Softens the glow on screen. The lights stay at their current levels.")
             }
             #if os(iOS)
             footnote("Local-first \u{00B7} no vendor cloud accounts.")

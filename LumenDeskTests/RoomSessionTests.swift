@@ -144,7 +144,53 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertEqual(session.target, .lights(["a"]), "The first tap picks one light rather than dropping one")
     }
 
-    func testTheDesktopStillClicksToAddAndRemove() {
+    func testPatternProtectionIncludesTheColourOfUnlitZones() {
+        let red = GoveeSegmentColor(hex: 0xFF0000)
+        let dimRed = GoveeSegmentColor(hex: 0xFF0000, brightness: 0.2, isOn: false)
+        let blue = GoveeSegmentColor(hex: 0x0000FF, isOn: false)
+        XCTAssertFalse(GoveeSegmentEditorView.hasPattern(GoveeSegmentState(colors: [red, dimRed])))
+        XCTAssertTrue(GoveeSegmentEditorView.hasPattern(GoveeSegmentState(colors: [red, blue])))
+    }
+
+    func testPrecisionInputsRespectTargetLimits() {
+        XCTAssertEqual(RoomValueInput.parse(" 2700 ", in: 2500...6500), 2700)
+        XCTAssertNil(RoomValueInput.parse("1800", in: 2500...6500))
+        XCTAssertNil(RoomValueInput.parse("9000", in: 2500...6500))
+        for invalid in ["", "0", "101", "-2", "62%", "3.5"] {
+            XCTAssertNil(RoomValueInput.parse(invalid, in: 1...100))
+        }
+        XCTAssertEqual(RoomValueInput.parse("100", in: 1...100), 100)
+    }
+
+    func testWorkspaceRespondsToWindowAndTextSize() {
+        let wide = CGSize(width: 790, height: 670)
+        XCTAssertTrue(RoomWorkspaceLayout.usesInspector(size: wide, accessibilityText: false))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: wide, accessibilityText: true))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: CGSize(width: 744, height: 1050), accessibilityText: false))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: CGSize(width: 844, height: 375), accessibilityText: false))
+        XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: CGSize(width: 375, height: 600), accessibilityText: false))
+    }
+
+    func testRoomFocusAndMembershipAreSeparate() {
+        let session = RoomCanvasSessionStore()
+        session.select(Room(name: "Bedroom", lightIDs: ["a", "b", "c"]), devices: lights("a", "b", "c"))
+        session.chooseLight("a", extending: false)
+        XCTAssertEqual(session.target, .lights(["a"]))
+        session.chooseLight("c", extending: true)
+        XCTAssertEqual(session.target, .lights(["a", "c"]))
+        session.chooseLight("b", extending: false)
+        XCTAssertEqual(session.target, .lights(["b"]))
+        session.chooseLight("b", extending: true)
+        XCTAssertEqual(session.target, .lights([]))
+        session.targetWholeRoom()
+        session.chooseLight("c", extending: true)
+        XCTAssertEqual(session.target, .lights(["c"]))
+        session.beginSelecting()
+        session.chooseLight("a", extending: false)
+        XCTAssertEqual(session.target, .lights(["a", "c"]))
+    }
+
+    func testExplicitCheckboxEditsAddAndRemove() {
         let session = RoomCanvasSessionStore()
         session.select(Room(name: "Bedroom", lightIDs: ["a", "b"]), devices: lights("a", "b"))
         session.selectNone()

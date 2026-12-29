@@ -12,136 +12,293 @@ struct RoomControlDock: View {
     let title: String
     let openLight: (String) -> Void
     let targetWholeRoom: () -> Void
+    let jump: ((String) -> Void)?
     @StateObject private var output: RoomOutputState
 
     init(target: RoomTarget, targets: [LightDevice], title: String,
-         openLight: @escaping (String) -> Void, targetWholeRoom: @escaping () -> Void) {
+         openLight: @escaping (String) -> Void, targetWholeRoom: @escaping () -> Void,
+         jump: ((String) -> Void)? = nil) {
         self.target = target
         self.targets = targets
         self.title = title
         self.openLight = openLight
         self.targetWholeRoom = targetWholeRoom
+        self.jump = jump
         _output = StateObject(wrappedValue: RoomOutputState(lights: targets))
     }
 
-    private var ids: Set<String> { Set(targets.map(\.id)) }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: PolarSpacing.sm) {
-                    heading
-                    Spacer(minLength: 8)
-                    if !targets.isEmpty { power }
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.polarDisplay(19, weight: .bold))
+                    .foregroundStyle(Polar.chalk)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("room-dock-title")
+                if target != .wholeRoom && !targets.isEmpty {
+                    Button(action: targetWholeRoom) {
+                        Image(systemName: "house")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Polar.select)
+                    .accessibilityLabel("Whole room")
+                    .accessibilityIdentifier("room-dock-whole")
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    heading
-                    if !targets.isEmpty { power }
+                if targets.count == 1, let light = targets.first {
+                    Button { openLight(light.id) } label: {
+                        Image(systemName: "arrow.up.right.square")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Polar.select)
+                    .accessibilityLabel("Open \(light.label)\u{2019}s page")
+                    .accessibilityIdentifier("room-dock-open")
+                }
+                if !targets.isEmpty {
+                    RoomPowerButtons(output: output, targets: targets, targetName: title)
                 }
             }
             if targets.isEmpty {
                 Button("Control the whole room", action: targetWholeRoom)
                     .buttonStyle(PolarButtonStyle(kind: .quiet))
             } else {
-                RoomBrightnessSlider(targets: targets, targetName: title)
+                RoomBrightnessSlider(output: output, targets: targets, targetName: title, large: true)
+            }
+            if let jump {
+                HStack(spacing: 10) {
+                    if !targets.isEmpty {
+                        Button { jump("controls") } label: {
+                            Label("Colour", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity)
+                        }
+                        .accessibilityLabel("White point and colour")
+                        .accessibilityIdentifier("room-dock-controls")
+                    }
+                    Button { jump("lights") } label: {
+                        Label("Lights", systemImage: "list.bullet").frame(maxWidth: .infinity)
+                    }
+                    .accessibilityIdentifier("room-dock-lights")
+                }
+                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
             }
         }
-        .padding(.horizontal, PolarSpacing.md)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Polar.desk)
-        .overlay(alignment: .top) { Rectangle().fill(Polar.rule).frame(height: 1) }
+        .background {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(Polar.desk)
+                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Polar.rule, lineWidth: 1))
+                .padding(.bottom, -30)
+                .ignoresSafeArea(edges: .bottom)
+        }
         .polarPinnedBar()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Controls for \(title)")
         .accessibilityIdentifier("room-dock")
     }
-
-    private var heading: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.polarDisplay(16, weight: .semibold))
-                    .foregroundStyle(Polar.chalk)
-                    .lineLimit(2)
-                    .accessibilityIdentifier("room-dock-title")
-                Text(targets.isEmpty ? "Tap a light, or take the whole room" : RoomStatusSummary(lights: targets, manager: manager).title)
-                    .font(.polarUI(12))
-                    .foregroundStyle(Polar.meter)
-                    .lineLimit(2)
-            }
-            if targets.count == 1, let light = targets.first {
-                Button { openLight(light.id) } label: {
-                    Label("Open", systemImage: "chevron.right.circle")
-                }
-                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                .accessibilityLabel("Open \(light.label)\u{2019}s page")
-                .accessibilityIdentifier("room-dock-open")
-            }
-        }
-    }
-
-    private var power: some View {
-        RoomPowerButtons(targets: targets, targetName: title)
-    }
 }
 
-/// On and Off for a named target. Each button says who it changes.
+/// Mixed targets offer explicit actions. A unanimous target can be toggled
+/// in one step, with both commands still available from the menu.
 struct RoomPowerButtons: View {
     @EnvironmentObject private var manager: LightManager
+    @ObservedObject var output: RoomOutputState
     let targets: [LightDevice]
     let targetName: String
 
     private var ids: Set<String> { Set(targets.map(\.id)) }
     private var onCount: Int { targets.filter(\.isOn).count }
-    private var countNote: String { targets.count > 1 ? " \(targets.count)" : "" }
 
     var body: some View {
-        PolarToolRow(spacing: 8) {
-            Button("On\(countNote)") { manager.setPower(deviceIDs: ids, on: true) }
-                .buttonStyle(PolarButtonStyle(kind: onCount == targets.count ? .prominent : .quiet))
-                .accessibilityLabel("Turn on \(targetName)")
-                .accessibilityAddTraits(onCount == targets.count ? .isSelected : [])
-                .accessibilityIdentifier("room-power-on")
-            Button("Off\(countNote)") { manager.setPower(deviceIDs: ids, on: false) }
-                .buttonStyle(PolarButtonStyle(kind: onCount == 0 ? .selected : .quiet))
-                .accessibilityLabel("Turn off \(targetName)")
-                .accessibilityAddTraits(onCount == 0 ? .isSelected : [])
-                .accessibilityIdentifier("room-power-off")
+        if onCount > 0 && onCount < targets.count {
+            HStack(spacing: 6) {
+                powerAction(true)
+                powerAction(false)
+            }
+            .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Mixed power, \(onCount) of \(targets.count) on")
+        } else {
+            let on = onCount > 0
+            Button { manager.setPower(deviceIDs: ids, on: !on) } label: {
+                Image(systemName: "power")
+                    .font(.polarUI(18, weight: .semibold))
+                    .foregroundStyle(on ? Polar.stage : Polar.chalk)
+                    .frame(width: 44, height: 44)
+                    .background(on ? Polar.chalk : Polar.raised, in: Circle())
+                    .overlay(Circle().strokeBorder(Polar.meter.opacity(0.5), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .contextMenu { powerAction(true); powerAction(false) }
+            .accessibilityLabel("Turn \(on ? "off" : "on") \(targetName)")
+            .accessibilityValue(on ? "On" : "Off")
+            .accessibilityIdentifier(on ? "room-power-off" : "room-power-on")
         }
+    }
+
+    private func powerAction(_ on: Bool) -> some View {
+        Button(on ? "On" : "Off") { manager.setPower(deviceIDs: ids, on: on) }
+            .accessibilityLabel("Turn \(on ? "on" : "off") \(targetName)")
+            .accessibilityIdentifier(on ? "room-power-on" : "room-power-off")
+    }
+}
+
+/// A field is a local draft until Return. Losing focus (including changing
+/// target) discards the draft without sending it.
+#if os(macOS)
+struct RoomValueField: View {
+    let label: String
+    let value: Int
+    let range: ClosedRange<Int>
+    let unit: String
+    let submit: (Int) -> Void
+    @FocusState private var focused: Bool
+    @State private var draft = ""
+    @State private var invalid = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            TextField("", text: Binding(
+                get: { focused ? draft : String(value) },
+                set: { draft = $0; invalid = false }
+            ))
+            .textFieldStyle(.plain)
+            .multilineTextAlignment(.trailing)
+            .focused($focused)
+            .frame(width: 42)
+            .accessibilityLabel(label)
+            .onChange(of: focused) { active in
+                draft = active ? String(value) : ""
+                invalid = false
+            }
+            .onSubmit {
+                guard let entered = RoomValueInput.parse(draft, in: range) else {
+                    invalid = true
+                    return
+                }
+                focused = false
+                submit(entered)
+            }
+            Text(unit).foregroundStyle(Polar.meter)
+        }
+        .font(.polarMono(12))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Polar.stage, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6)
+            .strokeBorder(invalid ? Polar.attention : focused ? Polar.select : Polar.rule, lineWidth: 1))
+        .help("Enter \(range.lowerBound) to \(range.upperBound) \(unit) and press Return")
+        .overlay(alignment: .bottomTrailing) {
+            if invalid {
+                Text("Use \(range.lowerBound)–\(range.upperBound) \(unit)")
+                    .font(.polarUI(12)).foregroundStyle(Polar.attention)
+                    .fixedSize().padding(4).background(Polar.stage).offset(y: 22)
+            }
+        }
+        .zIndex(1)
+    }
+}
+#endif
+
+enum RoomValueInput {
+    static func parse(_ text: String, in range: ClosedRange<Int>) -> Int? {
+        let digits = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let number = Int(digits), range.contains(number) else { return nil }
+        return number
     }
 }
 
 struct RoomBrightnessSlider: View {
     @EnvironmentObject private var manager: LightManager
+    @ObservedObject var output: RoomOutputState
     let targets: [LightDevice]
     let targetName: String
+    var large = false
 
     private var ids: Set<String> { Set(targets.map(\.id)) }
     private var level: Double { RoomOutputState.level(of: targets) }
+    private var percentage: Int { Int((level * 100).rounded()) }
+    private var mixed: Bool { RoomOutputState.hasMixedBrightness(targets) }
+    private var tint: Color { targets.count == 1 ? (targets.first?.color ?? Polar.chalk) : Polar.select }
     private var valueLabel: String {
-        let value = "\(Int((level * 100).rounded()))%"
-        return RoomOutputState.hasMixedBrightness(targets) ? "Mixed \u{00B7} \(value) average" : value
+        mixed ? "Mixed \u{00B7} \(percentage)% average" : "\(percentage)%"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Brightness").font(.polarUI(13, weight: .semibold))
-                Spacer()
-                Text(valueLabel).font(.polarMono(12)).foregroundStyle(Polar.meter)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(mixed ? "Brightness · average" : "Brightness")
+                    .font(.polarUI(14, weight: .medium))
+                    .foregroundStyle(Polar.chalk)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                #if os(macOS)
+                RoomValueField(label: "Brightness of \(targetName) in percent",
+                               value: percentage, range: 1...100, unit: "%") {
+                    manager.setBrightness(deviceIDs: ids, value: Double($0) / 100)
+                }
+                #else
+                Text("\(percentage)%")
+                    .font(.polarDisplay(large ? 21 : 16, weight: .bold))
+                    .monospacedDigit()
+                    .accessibilityHidden(true)
+                #endif
             }
-            .accessibilityHidden(true)
-            Slider(value: Binding(
-                get: { level },
+            let brightness = Binding<Double>(
+                get: { min(1, max(0.01, level)) },
                 set: { manager.setBrightness(deviceIDs: ids, value: $0) }
-            ), in: 0.01...1)
-            .tint(Polar.accent)
-            .frame(minHeight: 44)
-            .accessibilityLabel("Brightness of \(targetName)")
-            .accessibilityValue(valueLabel)
-            .accessibilityIdentifier("room-brightness")
+            )
+            #if os(macOS)
+            LumenFader(label: "Brightness of \(targetName)", value: brightness,
+                       range: 0.01...1, step: 0.01, track: .tint(tint),
+                       format: { _ in valueLabel }, showsHeader: false)
+                .accessibilityIdentifier("room-brightness")
+            #else
+            // Put semantics on the native control. Labelling a decorated
+            // container makes the compact dimmer a generic accessibility
+            // element instead of an adjustable slider.
+            ZStack {
+                if large { dimmerTrack.frame(height: 53) }
+                Slider(value: brightness, in: 0.01...1)
+                    .tint(large ? Color.white.opacity(0.36) : tint)
+                    .accessibilityLabel("Brightness of \(targetName)")
+                    .accessibilityValue(valueLabel)
+                    .accessibilityIdentifier("room-brightness")
+                    .frame(minHeight: large ? 53 : PolarTouch.minimum)
+                    .padding(.horizontal, large ? 6 : 0)
+            }
+            #endif
         }
+    }
+
+    private var dimmerTrack: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let fill = max(0, min(1, CGFloat(level)))
+            ZStack(alignment: .leading) {
+                Polar.stage
+                LinearGradient(colors: [tint.mixed(with: .black, amount: 0.36), tint],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width * fill)
+                Path { path in
+                    for i in 1..<20 {
+                        let x = width * CGFloat(i) / 20
+                        path.move(to: CGPoint(x: x, y: 48))
+                        path.addLine(to: CGPoint(x: x, y: i.isMultiple(of: 5) ? 40 : 44))
+                    }
+                }
+                .stroke(Color.white.opacity(0.46), lineWidth: 1)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Polar.rule, lineWidth: 1))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -288,6 +445,7 @@ struct NeedsAttentionStrip: View {
     let lights: [LightDevice]
     /// Where a controller is paired again. Nil where that is not on offer.
     let openSetup: (() -> Void)?
+    var limit: Int = 3
 
     private var troubled: [LightDevice] {
         lights.filter { RoomCanvasStatus.resolve($0, manager: manager) == .needsAttention }
@@ -303,9 +461,9 @@ struct NeedsAttentionStrip: View {
                         .foregroundStyle(Polar.attention)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(troubled.prefix(3)) { light in LightTroubleLine(light: light) }
-                        if troubled.count > 3 {
-                            Text("And \(troubled.count - 3) more.").font(.polarUI(12)).foregroundStyle(Polar.meter)
+                        ForEach(troubled.prefix(limit)) { light in LightTroubleLine(light: light) }
+                        if troubled.count > limit {
+                            Text("And \(troubled.count - limit) more.").font(.polarUI(12)).foregroundStyle(Polar.meter)
                         }
                     }
                 }
@@ -354,6 +512,16 @@ struct LightTroubleLine: View {
         return "is answering, but the last change isn\u{2019}t on it"
     }
 
+    private var requested: String? {
+        guard let expected = manager.commandCoordinator.state.failedExpectations[light.id] else { return nil }
+        var parts = [String]()
+        if let power = expected.isOn { parts.append(power ? "On" : "Off") }
+        if let level = expected.brightness { parts.append("\(Int((level * 100).rounded()))%") }
+        if let kelvin = expected.kelvin { parts.append(LightTemperature.label(kelvin)) }
+        if expected.color != nil { parts.append("colour change") }
+        return parts.isEmpty ? nil : "Requested " + parts.joined(separator: " · ")
+    }
+
     private var lastReported: String {
         guard let state = manager.lastReportedState(for: light.id) else { return "It hasn\u{2019}t reported its state this session." }
         let level = "\(Int((state.brightness * 100).rounded()))%"
@@ -365,6 +533,9 @@ struct LightTroubleLine: View {
             Text("\(light.label) \(problem)")
                 .font(.polarUI(13, weight: .semibold))
                 .foregroundStyle(Polar.chalk)
+            if let requested {
+                Text(requested).font(.polarUI(12, weight: .medium)).foregroundStyle(Polar.chalk)
+            }
             Text(lastReported)
                 .font(.polarUI(12))
                 .foregroundStyle(Polar.meter)
@@ -428,6 +599,7 @@ struct RoomStatusView: View {
     @Environment(\.dismiss) private var dismiss
     let room: Room
     let openSetup: () -> Void
+    let selectChanged: (Set<String>) -> Void
 
     private var currentRoom: Room { manager.rooms.first { $0.id == room.id } ?? room }
 
@@ -435,16 +607,32 @@ struct RoomStatusView: View {
         let lights = manager.devices(in: currentRoom)
         let missing = manager.missingFixtures(in: currentRoom)
         let summary = RoomStatusSummary(lights: lights, missing: missing, manager: manager)
+        let retryable = manager.retryableDeviceIDs(in: Set(lights.map(\.id)))
         let changed = Set(lights.map(\.id).filter { manager.externalChanges[$0] != nil })
         VStack(spacing: 0) {
             PolarSheetHeader(title: "\(currentRoom.name) status", detail: summary.respondingText ?? summary.title) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: PolarSpacing.md) {
-                    if !changed.isEmpty { ExternalChangeNotice(deviceIDs: changed, limit: .max) }
-                    NeedsAttentionStrip(lights: lights, openSetup: openSetup)
+                    if !changed.isEmpty {
+                        ExternalChangeNotice(deviceIDs: changed, limit: .max)
+                        Button("Select changed lights") {
+                            selectChanged(changed)
+                            dismiss()
+                        }
+                        .buttonStyle(PolarButtonStyle(kind: .quiet))
+                        .accessibilityHint("Aims room controls at just the lights changed elsewhere")
+                    }
+                    NeedsAttentionStrip(lights: lights, openSetup: openSetup, limit: .max)
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(lights) { light in
                             statusRow(name: light.label, status: RoomCanvasStatus.resolve(light, manager: manager), detail: nil)
+                            if retryable.count > 1 && retryable.contains(light.id) {
+                                Button("Retry \(light.label) only") {
+                                    manager.retryFailedChanges(deviceIDs: [light.id])
+                                }
+                                .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
+                                .accessibilityIdentifier("retry-\(light.label)")
+                            }
                         }
                         ForEach(missing) { fixture in
                             statusRow(name: fixture.name, status: fixture.status, detail: fixture.detail())

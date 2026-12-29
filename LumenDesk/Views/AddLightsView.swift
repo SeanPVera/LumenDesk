@@ -721,9 +721,9 @@ struct DiscoveryOutcomeCard: View {
     let tryAgain: () -> Void
     /// Offered when there is nothing to choose from.
     var openSampleRoom: (() -> Void)? = nil
-    /// With a list below it, the card is as tall while it searches as it will
-    /// be afterwards. Search again arriving at the end of a search pushed the
-    /// whole list down as people tapped it.
+    /// With controls below it, the card is as tall while it searches as it will
+    /// be afterwards. Search again arriving at the end of a search pushed those
+    /// controls down as people tapped them.
     var keepsItsHeight: Bool = false
 
     private static let localNetworkPane = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"

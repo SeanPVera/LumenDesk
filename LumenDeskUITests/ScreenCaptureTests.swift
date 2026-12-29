@@ -87,7 +87,7 @@ final class ScreenCaptureTests: TouchTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: patience))
         keep("\(size)-10-settings")
         tap("settings-Network")
-        tap("Pair a Nanoleaf controller")
+        tap("pair-nanoleaf")
         XCTAssertTrue(see("pairing-action").isHittable)
         keep("\(size)-11-pairing")
 

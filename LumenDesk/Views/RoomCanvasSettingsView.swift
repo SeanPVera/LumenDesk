@@ -112,9 +112,6 @@ struct RoomCanvasSettingsView: View {
         .foregroundStyle(Polar.chalk)
         .font(.polarUI(13))
         .navigationTitle("Settings")
-        .sheet(isPresented: $pairingNanoleaf) {
-            NanoleafPairingView().environmentObject(manager)
-        }
         .fileExporter(
             isPresented: $exportingBackup,
             document: backupDocument,
@@ -409,7 +406,9 @@ struct RoomCanvasSettingsView: View {
 
     private var networkPage: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.sm) {
-            DiscoveryOutcomeCard(tryAgain: { manager.findLights() })
+            // Pair and the light list sit under this card, so it keeps the
+            // height it will have when the search ends.
+            DiscoveryOutcomeCard(tryAgain: { manager.findLights() }, keepsItsHeight: true)
             card {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -424,6 +423,7 @@ struct RoomCanvasSettingsView: View {
                         .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
                         .disabled(manager.isDemoMode)
                         .accessibilityLabel("Pair a Nanoleaf controller")
+                        .accessibilityIdentifier("pair-nanoleaf")
                 }
                 if manager.isDemoMode {
                     footnote("Sample Room is open, so LumenDesk isn't talking to the network.")
@@ -451,6 +451,10 @@ struct RoomCanvasSettingsView: View {
                 }
             }
             footnote("LumenDesk talks to LIFX, Govee and Nanoleaf directly on your local network. There's no bridge or cloud account.")
+        }
+        // Network is a pushed page on iPhone, so pairing is presented from here.
+        .sheet(isPresented: $pairingNanoleaf) {
+            NanoleafPairingView().environmentObject(manager)
         }
     }
 

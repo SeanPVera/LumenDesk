@@ -38,8 +38,46 @@ enum RoomTarget: Equatable {
     }
 }
 
+/// Freeze the room and recipients before showing a saved Look. A late
+/// discovery or a move between rooms must never expand a reviewed action.
+struct SavedLookPlan: Equatable {
+    let look: LightingScene
+    let roomID: UUID
+    let roomName: String
+    let changesRoom: Bool
+    let saved: [String]
+    let overlap: [String]
+    let omittedCount: Int
+
+    init?(look: LightingScene, rooms: [Room], currentID: UUID?, target: RoomTarget, available: Set<String>) {
+        guard let room = LookDraftBuilder.room(for: look, rooms: rooms, preferring: currentID) else { return nil }
+        let origin = rooms.first { $0.id == currentID }
+        let selected = target.deviceIDs(in: (origin?.lightIDs ?? []).filter(available.contains))
+        // None, including a selection whose lights disappeared, stays none.
+        if case .lights = target, selected.isEmpty { return nil }
+        let found = room.lightIDs.filter { available.contains($0) && look.snapshots[$0] != nil }
+        guard !found.isEmpty else { return nil }
+        self.look = look
+        roomID = room.id
+        roomName = room.name
+        changesRoom = room.id != currentID
+        saved = found
+        overlap = room.id == currentID ? found.filter(selected.contains) : []
+        omittedCount = look.snapshots.count - found.count
+    }
+
+    enum Choice { case selected, saved }
+
+    func recipients(_ choice: Choice) -> Set<String> {
+        switch choice {
+        case .selected: return Set(overlap)
+        case .saved: return Set(saved)
+        }
+    }
+}
+
 enum RoomCanvasSheet: CaseIterable, Equatable {
-    case composer, addLights, live, settings, looks, roomStatus
+    case composer, addLights, live, settings, looks, roomStatus, savedLook
 }
 
 /// Where a compact window (iPhone, narrow iPad) is, past the room list.
@@ -70,6 +108,8 @@ final class RoomCanvasSessionStore: ObservableObject {
     @Published var showingLive = false
     @Published var showingSettings = false
     @Published var showingLooks = false
+    @Published var showingSavedLook = false
+    @Published private(set) var savedLookPlan: SavedLookPlan?
     @Published var showingRoomStatus = false
     /// The Look open in the composer for editing; nil composes a new one.
     @Published var editingLookID: UUID?
@@ -116,6 +156,7 @@ final class RoomCanvasSessionStore: ObservableObject {
         case .live: return showingLive
         case .settings: return showingSettings
         case .looks: return showingLooks
+        case .savedLook: return showingSavedLook
         case .roomStatus: return showingRoomStatus
         }
     }
@@ -127,6 +168,7 @@ final class RoomCanvasSessionStore: ObservableObject {
         case .live: showingLive = value
         case .settings: showingSettings = value
         case .looks: showingLooks = value
+        case .savedLook: showingSavedLook = value
         case .roomStatus: showingRoomStatus = value
         }
     }
@@ -152,6 +194,38 @@ final class RoomCanvasSessionStore: ObservableObject {
             if sheet == .composer { self.editingLookID = lookID }
             self.setShowing(sheet, true)
         }
+    }
+
+    // MARK: Saved Looks
+
+    func plan(for look: LightingScene, manager: LightManager) -> SavedLookPlan? {
+        SavedLookPlan(look: look, rooms: manager.rooms, currentID: selectedRoomID,
+                      target: target, available: Set(manager.devices.map(\.id)))
+    }
+
+    func review(_ look: LightingScene, manager: LightManager) {
+        guard let plan = plan(for: look, manager: manager) else {
+            manager.publishError("Choose a light first and make sure this Look has lights in an available room.")
+            return
+        }
+        savedLookPlan = plan
+        present(.savedLook)
+    }
+
+    func apply(_ reviewed: SavedLookPlan, choice: SavedLookPlan.Choice, manager: LightManager) {
+        let ids = reviewed.recipients(choice)
+        guard !ids.isEmpty, let look = manager.scenes.first(where: { $0.id == reviewed.look.id }),
+              plan(for: look, manager: manager) == reviewed,
+              let room = manager.rooms.first(where: { $0.id == reviewed.roomID }) else {
+            manager.publishError("The Look or its lights changed. Review the selection again.")
+            return
+        }
+        if reviewed.changesRoom || editorDeviceID != nil || compactPath.isEmpty {
+            select(room, devices: manager.devices(in: room))
+        }
+        endSelecting()
+        selectedFixtureIDs = ids
+        manager.applyLook(look, deviceIDs: ids)
     }
 
     // MARK: Navigation

@@ -515,7 +515,7 @@ final class CommandCoordinator {
                 state.recoveringDeviceIDs.remove(deviceID)
                 state.commandStates[deviceID] = DeviceCommandState(
                     lifecycle: .cancelled,
-                    summary: "Cancelled",
+                    summary: "Canceled",
                     updatedAt: now(),
                     retryCount: state.commandStates[deviceID]?.retryCount ?? 0
                 )

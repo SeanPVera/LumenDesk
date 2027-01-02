@@ -38,9 +38,9 @@ enum LookBrush: String, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .original: return "Keeps the theme\u{2019}s original spread and brightness."
-        case .spatialWash: return "One key colour fills the room; spatial fixtures hold a quiet secondary tone."
+        case .spatialWash: return "One key color fills the room; spatial fixtures hold a quiet secondary tone."
         case .gradient: return "The palette travels through fixture order and across supported surfaces."
-        case .exactFixture: return "Choose the exact palette colour each selected fixture should hold."
+        case .exactFixture: return "Choose the exact palette color each selected fixture should hold."
         }
     }
 }
@@ -493,7 +493,7 @@ struct LookComposerView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help("Recolour the included lights with \(palette.name)")
+        .help("Recolor the included lights with \(palette.name)")
     }
 
     private var columnHeader: some View {
@@ -686,7 +686,7 @@ struct ComposerPaletteBrowser: View {
     var body: some View {
         let groups = Self.matches(query)
         VStack(spacing: 0) {
-            PolarSheetHeader(title: "All palettes", detail: "Recolours the lights included in this Look.",
+            PolarSheetHeader(title: "All palettes", detail: "Recolors the lights included in this Look.",
                              doneTitle: "Close") { dismiss() }
             TextField("Find a palette", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -768,10 +768,10 @@ private struct LookComposerRow: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .stroke(row.included ? Polar.rule : Polar.ruleSoft, lineWidth: 1))
         .confirmationDialog("Replace the layout on \(device.label)?", isPresented: $confirmingFlatten, titleVisibility: .visible) {
-            Button("Use one colour", role: .destructive) { row.replacesLayout = true }
+            Button("Use one color", role: .destructive) { row.replacesLayout = true }
             Button("Keep the layout", role: .cancel) {}
         } message: {
-            Text("This Look holds a layout for this light. One colour replaces it when you save.")
+            Text("This Look holds a layout for this light. One color replaces it when you save.")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(device.label)
@@ -851,13 +851,13 @@ private struct LookComposerRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Change\u{2026}") { confirmingFlatten = true }
                     .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                    .accessibilityLabel("Replace the layout on \(device.label) with one colour")
+                    .accessibilityLabel("Replace the layout on \(device.label) with one color")
             }
         } else {
             HStack(spacing: 10) {
-                ColorPicker("\(device.label) colour", selection: colorBinding, supportsOpacity: false)
+                ColorPicker("\(device.label) color", selection: colorBinding, supportsOpacity: false)
                     .polarColorWell(row.color, width: max(30, PolarTouch.minimum), height: max(22, PolarTouch.minimum))
-                    .accessibilityLabel("\(device.label) colour")
+                    .accessibilityLabel("\(device.label) color")
                 Text(row.hex).font(.polarMono(12)).foregroundStyle(Polar.meter)
                 if row.hasLayout {
                     Button("Keep layout") { row.replacesLayout = false }

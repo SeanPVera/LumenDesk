@@ -147,7 +147,7 @@ final class CommandCoordinatorTests: XCTestCase {
         let cancelled = coordinator.cancel(deviceIDs: ["light-1"])
         XCTAssertEqual(cancelled, ["light-1"])
         XCTAssertEqual(coordinator.commandState(for: "light-1").phase, .idle)
-        XCTAssertEqual(coordinator.commandState(for: "light-1").summary, "Cancelled")
+        XCTAssertEqual(coordinator.commandState(for: "light-1").summary, "Canceled")
         XCTAssertFalse(coordinator.pendingDeviceIDs.contains("light-1"))
         XCTAssertNil(coordinator.state.expectedStates["light-1"])
 
@@ -278,7 +278,7 @@ final class CommandCoordinatorTests: XCTestCase {
         coordinator.expectColor(deviceID: "lifx-1", red: normalized.r, green: normalized.g, blue: normalized.b)
         XCTAssertTrue(
             coordinator.reportedStateMatchesExpectation(deviceID: "lifx-1", reported: observation),
-            "a LIFX colour command must confirm against the state the bulb reports"
+            "a LIFX color command must confirm against the state the bulb reports"
         )
 
         // The unnormalized expectation is what used to be recorded, and it is
@@ -287,7 +287,7 @@ final class CommandCoordinatorTests: XCTestCase {
         coordinator.expectColor(deviceID: "lifx-2", red: raw.r, green: raw.g, blue: raw.b)
         XCTAssertFalse(
             coordinator.reportedStateMatchesExpectation(deviceID: "lifx-2", reported: observation),
-            "the raw picked colour cannot match, which is why it must not be the expectation"
+            "the raw picked color cannot match, which is why it must not be the expectation"
         )
 
         // Govee reports the RGB it was given, so its expectation is unchanged.

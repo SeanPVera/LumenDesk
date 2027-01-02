@@ -184,7 +184,7 @@ struct ThemePlan: Equatable {
     var adaptationSummary: String? {
         var parts: [String] = []
         if spatialCount > 0 && solidCount > 0 {
-            parts.append("\(solidCount) single-colour light\(solidCount == 1 ? "" : "s") hold one palette colour each")
+            parts.append("\(solidCount) single-color light\(solidCount == 1 ? "" : "s") hold one palette color each")
         }
         for plan in fixtures {
             if case .zoneLimited(let lit, let total) = plan.adaptation {

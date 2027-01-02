@@ -17,7 +17,7 @@ struct ExternalChange: Equatable, Identifiable {
             switch self {
             case .power: return "Power"
             case .brightness: return "Brightness"
-            case .colour: return "Colour"
+            case .colour: return "Color"
             case .whitePoint: return "White point"
             case .mode: return "Mode"
             }
@@ -160,7 +160,7 @@ struct ExternalChange: Equatable, Identifiable {
     static func modeName(_ appearance: NanoleafAppearance?) -> String {
         guard let appearance else { return "Not reported" }
         switch appearance.colorMode {
-        case "hs": return "One colour"
+        case "hs": return "One color"
         case "ct": return "White"
         case "effect":
             if let effect = appearance.effect { return "Scene \u{201C}\(effect)\u{201D}" }

@@ -44,7 +44,7 @@ struct UplighterSectionsPanel: View {
             }
             CapabilityNote(
                 symbol: "info.circle",
-                text: "Over the network this lamp takes section on/off, colour or white, brightness and the ripple's flow speed, and LumenDesk sends exactly those. Govee's ripple scenes, music effects and DIY scenes for this lamp have no verified LAN command, so they stay in the Govee app. The side ring's 8 segments are painted as one, and the head's tilt is set by hand."
+                text: "Over the network this lamp takes section on/off, color or white, brightness and the ripple's flow speed, and LumenDesk sends exactly those. Govee's ripple scenes, music effects and DIY scenes for this lamp have no verified LAN command, so they stay in the Govee app. The side ring's 8 segments are painted as one, and the head's tilt is set by hand."
             )
         }
         .padding(.horizontal, PolarSpacing.md)
@@ -230,8 +230,8 @@ extension GoveeProtocol.UplighterSection {
 
     var detail: String {
         switch self {
-        case .ripple: return "Projector head · colour or white"
-        case .side: return "Middle band · colour or white"
+        case .ripple: return "Projector head · color or white"
+        case .side: return "Middle band · color or white"
         case .down: return "Reading light · white only, 2700–6500 K"
         }
     }

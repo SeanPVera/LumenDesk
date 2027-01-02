@@ -133,7 +133,7 @@ enum LightPageModel: Equatable {
     var heroTitle: String {
         switch self {
         case .lifxLuna: return "LIFX Luna · 26 zones"
-        case .lifxColorBulb: return "Colour bulb · single emitter"
+        case .lifxColorBulb: return "Color bulb · single emitter"
         case .nanoleafHexagons: return "Shapes Hexagons · layout"
         case .nanoleafEssentials: return "Essentials bulb · single emitter"
         case .goveeCurtain, .goveeCurtainString: return "Curtain · 20 columns"
@@ -150,9 +150,9 @@ enum LightPageModel: Equatable {
     var painterTitle: String {
         switch self {
         case .lifxLuna: return "Matrix paint"
-        case .lifxColorBulb: return "Colour & white"
+        case .lifxColorBulb: return "Color & white"
         case .nanoleafHexagons: return "Paint & scenes"
-        case .nanoleafEssentials: return "Colour & white"
+        case .nanoleafEssentials: return "Color & white"
         case .goveeCurtain, .goveeCurtainString: return "Column painter · 20"
         case .goveeCOBStrip: return "Zone painter · 15"
         case .goveeGlideBars: return "Wall-chain zones · 28"

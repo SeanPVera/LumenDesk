@@ -924,35 +924,52 @@ struct RoomLightThumbnail: View {
     }
 }
 
-/// Silhouettes for the four quick Looks. The sky and reflected light come
-/// from each actual palette. Saved Looks also work with a single colour.
+/// A different landscape for each quick Look. The foreground picks up
+/// its real palette. Saved Looks also work with a single color.
 struct LookArtwork: View {
     let colors: [Color]
     var symbol: String?
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let first = colors.first ?? Polar.raised
-        let last = colors.last ?? first
+        let sky = illustration
+        let first = sky?.horizon ?? colors.first ?? Polar.raised
+        let last = sky?.zenith ?? colors.last ?? first
         ZStack {
-            LinearGradient(colors: [last.mixed(with: .black, amount: 0.55), first, last],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(colors: [last, first, last.mixed(with: .black, amount: 0.45)],
+                           startPoint: .top, endPoint: .bottom)
             GeometryReader { proxy in
                 let w = proxy.size.width
                 let h = proxy.size.height
                 RadialGradient(colors: [first.mixed(with: .white, amount: 0.6), first.opacity(0)],
                                center: UnitPoint(x: 0.73, y: 0.12), startRadius: 0, endRadius: w * 0.68)
+                if let sky {
+                    Circle().fill(sky.sun)
+                        .frame(width: h * sky.diameter, height: h * sky.diameter)
+                        .shadow(color: sky.sun.opacity(0.65), radius: 8)
+                        .position(x: w * 0.72, y: h * 0.32)
+                }
                 ForEach(0..<2, id: \.self) { layer in
                     contour(width: w, height: h, offset: CGFloat(layer) * 0.19)
                         .fill((layer == 0 ? (colors.dropFirst().first ?? last) : last)
                             .mixed(with: .black, amount: 0.71).opacity(0.48))
                 }
             }
-            LinearGradient(colors: [.black.opacity(0.26), .clear, .black.opacity(contrast == .increased ? 0.96 : 0.82)],
+            LinearGradient(colors: [.clear, .black.opacity(0.08), .black.opacity(contrast == .increased ? 0.98 : 0.9)],
                            startPoint: .top, endPoint: .bottom)
         }
         .clipped()
         .accessibilityHidden(true)
+    }
+
+    private var illustration: (zenith: Color, horizon: Color, sun: Color, diameter: CGFloat)? {
+        switch symbol {
+        case "sunset.fill": return (Color(hex: 0xAB5066), Color(hex: 0xFFAB68), Color(hex: 0xFFE5A1), 0.31)
+        case "book.closed.fill": return (Color(hex: 0xAC6A45), Color(hex: 0xFFD489), Color(hex: 0xFFFAD5), 0.40)
+        case "film.fill": return (Color(hex: 0x292753), Color(hex: 0xA091D1), Color(hex: 0xFDF1D7), 0.17)
+        case "sun.max.fill": return (Color(hex: 0x2977AA), Color(hex: 0x96DBF7), Color(hex: 0xFFF7D5), 0.27)
+        default: return nil
+        }
     }
 
     private func contour(width w: CGFloat, height h: CGFloat, offset d: CGFloat) -> Path {
@@ -969,13 +986,11 @@ struct LookArtwork: View {
                 path.addLine(to: point(x, y))
             }
         case "sun.max.fill":
-            path.addLine(to: point(0.14 + d * 1.7, 1))
-            path.addLine(to: point(0.46 + d * 1.7, -0.3))
-            path.addLine(to: point(0.68 + d * 1.7, -0.3))
-            path.addLine(to: point(0.36 + d * 1.7, 1))
+            path.addLine(to: point(0, 0.48))
+            path.addCurve(to: point(1, 0.52), control1: point(0.3, 0.15), control2: point(0.7, 0.9))
         default:
             path.addLine(to: point(0, 0.61))
-            path.addCurve(to: point(1, 0.12), control1: point(0.36, 0.27), control2: point(0.55, 0.71))
+            path.addCurve(to: point(1, 0.43), control1: point(0.36, 0.27), control2: point(0.55, 0.71))
         }
         path.addLine(to: point(1, 1))
         path.closeSubpath()
@@ -991,7 +1006,84 @@ enum RoomGuide: String, CaseIterable {
     case lounge = "Lounge"
     case studio = "Studio"
 
+    /// Only the default changes. An explicit local choice always wins.
+    static func suggested(for name: String) -> RoomGuide {
+        let words = Set(name.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        if name == "Sample Room" || !words.isDisjoint(with: ["bedroom", "bedrooms"]) { return .bedroom }
+        if !words.isDisjoint(with: ["lounge", "living"]) { return .lounge }
+        if !words.isDisjoint(with: ["studio", "office"]) { return .studio }
+        return .outline
+    }
+
     static func key(for roomID: UUID) -> String { "LumenDesk.guide.\(roomID.uuidString)" }
+}
+
+/// The study's neutral floor and five monochrome lighting passes, rendered
+/// offline. The five coordinates describe the drawing, never the user's
+/// lights. Sample the room at each surface, then draw the direct light at
+/// each actual anchor. Cost stays at six textures for any fixture count.
+struct BedroomLighting {
+    static let points: [CGPoint] = [
+        CGPoint(x: 0.20, y: 0.20), CGPoint(x: 0.42, y: 0.12),
+        CGPoint(x: 0.88, y: 0.20), CGPoint(x: 0.12, y: 0.62),
+        CGPoint(x: 0.73, y: 0.87)
+    ]
+
+    struct Source {
+        let position: CGPoint
+        let color: Color
+        let brightness: Double
+    }
+
+    static func weight(at point: CGPoint, from position: CGPoint, mirrored: Bool) -> Double {
+        let x = Double(position.x - (mirrored ? 1 - point.x : point.x)) * 1.5
+        let y = Double(position.y - point.y)
+        return exp(-8.0 * (x * x + y * y))
+    }
+
+    static func tints(from sources: [Source], mirrored: Bool) -> [Color] {
+        var sums = Array(repeating: SIMD3<Double>.zero, count: points.count)
+        var weights = Array(repeating: 0.0, count: points.count)
+        for source in sources where source.brightness > 0 {
+            let rgb = source.color.rgbComponents
+            let radiance = SIMD3(rgb.r, rgb.g, rgb.b) * pow(min(1, source.brightness), 0.72)
+            for (i, point) in points.enumerated() {
+                let w = weight(at: point, from: source.position, mirrored: mirrored)
+                weights[i] += w
+                sums[i] += radiance * w
+            }
+        }
+        return sums.enumerated().map { i, sum in
+            let tint = sum * (0.82 / max(0.78, weights[i]))
+            return Color(red: tint.x, green: tint.y, blue: tint.z)
+        }
+    }
+}
+
+struct BedroomFloor: View {
+    let tints: [Color]
+    let mirrored: Bool
+    let subdued: Bool
+
+    var body: some View {
+        ZStack {
+            Polar.stage
+            Image("BedroomPass0").resizable()
+                .colorMultiply(Color(hex: 0x414458))
+                .blendMode(.plusLighter)
+            ForEach(tints.indices, id: \.self) { i in
+                Image("BedroomPass\(i + 1)").resizable()
+                    .colorMultiply(tints[i])
+                    .opacity(subdued ? 0.24 : 0.91)
+                    .blendMode(.plusLighter)
+            }
+        }
+        .compositingGroup()
+        .scaleEffect(x: mirrored ? -1 : 1, y: 1)
+        .clipShape(RoundedRectangle(cornerRadius: Polar.radiusStage, style: .continuous))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 /// Scales only the drawing. A light keeps the same coordinates when this

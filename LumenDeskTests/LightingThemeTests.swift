@@ -134,7 +134,7 @@ final class LightingThemeTests: XCTestCase {
             XCTAssertFalse(theme.summary.isEmpty, "\(theme.id) has no summary")
             XCTAssertFalse(theme.icon.isEmpty, "\(theme.id) has no icon")
             XCTAssertTrue((3...5).contains(theme.colors.count),
-                          "\(theme.id) has \(theme.colors.count) colours; three to five keeps a room legible")
+                          "\(theme.id) has \(theme.colors.count) colors; three to five keeps a room legible")
             XCTAssertTrue((0.05...1.0).contains(theme.brightness), "\(theme.id) brightness out of range")
         }
     }
@@ -158,7 +158,7 @@ final class LightingThemeTests: XCTestCase {
             let levels = theme.colors.map(\.tone.level)
             let peak = levels.max() ?? 0
             XCTAssertGreaterThanOrEqual(levels[0] / peak, 0.85,
-                                        "\(theme.id) washes the room with a colour dimmer than its own palette")
+                                        "\(theme.id) washes the room with a color dimmer than its own palette")
         }
     }
 
@@ -223,7 +223,7 @@ final class LightingThemeTests: XCTestCase {
         for count in 2...8 {
             let sequence = (0..<60).map { ThemeDistribution.scattered.paletteIndex(position: $0, count: count) }
             for (a, b) in zip(sequence, sequence.dropFirst()) {
-                XCTAssertNotEqual(a, b, "two neighbours share a colour at palette size \(count)")
+                XCTAssertNotEqual(a, b, "two neighbors share a color at palette size \(count)")
             }
             XCTAssertEqual(Set(sequence).count, count, "palette size \(count) never uses every entry")
         }
@@ -297,7 +297,7 @@ final class LightingThemeTests: XCTestCase {
         let hues = Set(plan.fixtures.map { Int(($0.tone.hue * 360).rounded()) })
         XCTAssertGreaterThanOrEqual(hues.count, 3, "a scattered theme over six bulbs should show most of its palette")
         for (a, b) in zip(plan.fixtures, plan.fixtures.dropFirst()) {
-            XCTAssertNotEqual(a.tone, b.tone, "neighbouring bulbs should not match under a scattered theme")
+            XCTAssertNotEqual(a.tone, b.tone, "neighboring bulbs should not match under a scattered theme")
         }
     }
 
@@ -332,7 +332,7 @@ final class LightingThemeTests: XCTestCase {
         XCTAssertEqual(shelf.tone, look.normalizedTones[3])
         let segments = try XCTUnwrap(shelf.segments)
         XCTAssertEqual(Set(segments.colors.map(\.packetKey)).count, 1,
-                       "Exact repeats the assigned colour instead of inventing a pattern")
+                       "Exact repeats the assigned color instead of inventing a pattern")
     }
 
     /// A dark palette entry has to arrive as full chroma plus a low brightness.
@@ -365,7 +365,7 @@ final class LightingThemeTests: XCTestCase {
         XCTAssertTrue(segments.isActive)
         XCTAssertEqual(ramped.fixtures.first?.adaptation, .spatial)
         XCTAssertGreaterThan(Set(segments.colors.map(\.packetKey)).count, 4,
-                             "a fifteen-segment ramp should be more than a couple of colours")
+                             "a fifteen-segment ramp should be more than a couple of colors")
 
         let blocked = ThemePlanner.plan(acid, fixtures: [strip("strip")])
         let crisp = try XCTUnwrap(blocked.fixtures.first?.segments)
@@ -474,7 +474,7 @@ final class LightingThemeTests: XCTestCase {
         XCTAssertEqual(plan.zoneLimitedCount, 1)
 
         let summary = try XCTUnwrap(plan.adaptationSummary)
-        XCTAssertTrue(summary.contains("2 single-colour lights hold one palette colour each"), summary)
+        XCTAssertTrue(summary.contains("2 single-color lights hold one palette color each"), summary)
         XCTAssertTrue(summary.contains("lights 2 of its 3 zones"), summary)
 
         XCTAssertNil(plan.fixtures[0].segments)

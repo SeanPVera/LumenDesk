@@ -42,7 +42,7 @@ struct GoveeHeroPanel: View {
                         .font(.polarUI(12, weight: .semibold))
                         .foregroundStyle(Polar.pending)
                 } else if manager.activeSegmentState(for: device.id) == nil {
-                    Text("Solid colour · paint below to set a layout")
+                    Text("Solid color · paint below to set a layout")
                         .font(.polarUI(12))
                         .foregroundStyle(Polar.meter)
                 }
@@ -212,7 +212,7 @@ struct GoveeHeroPanel: View {
             if profile.segmentWhiteRange != nil {
                 CapabilityNote(
                     symbol: "thermometer.sun",
-                    text: "Each pod can hold its own white point (2700–6500 K). The pods are RGB only, so whites are mixed from colour. Set them in the painter below."
+                    text: "Each pod can hold its own white point (2700–6500 K). The pods are RGB only, so whites are mixed from color. Set them in the painter below."
                 )
             }
         default:

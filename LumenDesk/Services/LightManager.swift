@@ -1137,7 +1137,7 @@ final class LightManager: ObservableObject {
 
     func cancelQueuedCommands(deviceIDs: Set<String>? = nil) {
         let ids = commandCoordinator.cancel(deviceIDs: deviceIDs)
-        lastActionSummary = "Cancelled \(ids.count) queued command\(ids.count == 1 ? "" : "s")"
+        lastActionSummary = "Canceled \(ids.count) queued command\(ids.count == 1 ? "" : "s")"
     }
 
     /// Lights in `deviceIDs` whose last change failed and can be sent again.

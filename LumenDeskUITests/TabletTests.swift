@@ -16,6 +16,24 @@ final class TabletTests: TouchTestCase {
     func testARoomAndOneLightInPortrait() { walk(.portrait, "portrait") }
     func testARoomAndOneLightInLandscape() { walk(.landscapeLeft, "landscape") }
 
+    func testRotationKeepsThePairAndTheirLevels() {
+        launch("bedroom")
+        turn(.portrait)
+        openBedroom()
+        tap("begin-select")
+        tap("light-row-Bedside")
+        tap("light-row-Lamp")
+        let before = value("room-brightness")
+        let levels = ["Bedside", "Lamp", "Shelf"].map { value("light-row-\($0)") }
+        turn(.landscapeLeft)
+        XCTAssertEqual(value("room-brightness"), before)
+        XCTAssertEqual(["Bedside", "Lamp", "Shelf"].map { value("light-row-\($0)") }, levels)
+        XCTAssertTrue(see("light-row-Bedside").isSelected)
+        XCTAssertTrue(see("light-row-Lamp").isSelected)
+        XCTAssertFalse(see("light-row-Shelf").isSelected)
+        keep("landscape-05-two-lights")
+    }
+
     private func walk(_ orientation: UIDeviceOrientation, _ name: String) {
         launch("bedroom")
         turn(orientation)

@@ -58,7 +58,7 @@ struct ConfigurationImportReport: Equatable {
         switch outcome {
         case .ready: return "\u{201C}\(fileName)\u{201D} can be restored"
         case .restored: return "Restored \u{201C}\(fileName)\u{201D}"
-        case .cancelled: return "Restore cancelled"
+        case .cancelled: return "Restore canceled"
         case .unreadable: return "\u{201C}\(fileName)\u{201D} isn\u{2019}t a LumenDesk backup"
         case .newerVersion: return "\u{201C}\(fileName)\u{201D} is from a newer LumenDesk"
         case .notSaved: return "Couldn\u{2019}t restore \u{201C}\(fileName)\u{201D}"

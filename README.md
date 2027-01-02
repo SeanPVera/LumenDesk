@@ -15,23 +15,30 @@ is active.
 - A room-only navigator replaces feature-level destinations. On iPhone, and in
   iPad windows too narrow for two columns, tapping a room opens it; Back returns
   to the list. Wider windows keep the rooms and the open room side by side.
-- The live canvas shows literal fixture colour, output level, reachability, and
+- The live canvas shows literal fixture color, output level, reachability, and
   relative placement. Saved lights keep their name and place before discovery
   finds them, and the room says how many are responding. Room thumbnails share
-  the plan's positions and colours. **Subdued lighting** in General softens
+  the plan's positions and colors. **Subdued lighting** in General softens
   the screen glow without sending a command.
-- Wide rooms have **Plan** and **List** views. The optional Bedroom, Lounge
-  and Studio guides can be mirrored. These visual guides are local to this
-  device and never change placement, group membership or Look playback.
-- Selection exposes shared power, brightness, white point, and colour controls,
+- **Plan** and **List** share one selection. iPad places the inspector and
+  light list below the plan in portrait and beside it in landscape when
+  space allows. A narrow window uses the phone layout.
+- Choose a visual guide in the room menu or above the plan. Bedroom and
+  Sample Room start with the furnished bedroom, living rooms with Lounge
+  and offices with Studio. Other names start with Outline. A local choice
+  takes precedence. Mirror or change the guide without moving lights.
+  Bedroom combines six local renders with the current fixture colors,
+  levels and positions. It illustrates relative lighting, not measured lux.
+- Selection exposes shared power, brightness, white point, and color controls,
   and every control names who it changes. White point offers only what all the
   selected models can show, and says which light sets the limit.
   - **iPhone and iPad** — Tap one light to focus it. Tap it again or use the
     arrow to open its page. **Select** builds a group, **Whole room** returns
     to all lights and **Arrange** moves them. The brightness arc shows each
-    light's level. A compact window keeps the controls below the page, with
-    **Lights** and **Colour** shortcuts where space permits. Large text puts
-    the list first. While Live runs, Stop and restore stays in reach.
+    light's level. In a compact window, **Color & white** replaces the
+    Looks shelf in place while the dimmer stays pinned. Done brings the
+    shelf back. Large text puts the list first. While Live runs, Stop and
+    restore stays in reach.
   - **macOS** — Click to focus a light, double-click to open its page, and use
     Command-click or the checkboxes to build a group. Drag a box across the
     floor to select lights, holding Shift or Command to extend the selection.
@@ -45,14 +52,15 @@ is active.
   Closing the painter keeps the draft and ends its preview. **Discard draft**
   asks first. The room inspector asks before a solid output replaces a
   zone, matrix or panel layout. Immediate controls on Glide and Uplighter
-  pages are labelled separately.
-- The four quick Looks apply to the named selection. Use the palette button
-  beside **See all** to preview a theme, then keep it or restore the lights.
+  pages are labeled separately.
+- The four quick Looks apply to the named selection. **Preview Looks** tries
+  a theme. Compare shows the opening and preview levels and colors for
+  each light still in the preview. Keep or restore from the same shelf.
 - Status is explicit: **Waiting for a reading**, **Pending**, **Sent, not
   confirmed**, **Confirmed**, **Changed elsewhere**, or **Needs attention**.
   Confirmed is only ever earned by a reading from the light that shows what was
   asked; layouts a light cannot report stay Sent. Open room status to see the breakdown
-  and retry a failed change on an individual light. Every state uses wording, a symbol, and colour.
+  and retry a failed change on an individual light. Every state uses wording, a symbol, and color.
 - **Check connection** asks a light whether it is there. **Retry failed
   changes** sends a lost change again, only to the lights it failed on. The app
   shows what a light last reported apart from what it was asked for.
@@ -86,25 +94,30 @@ and their places.
 
 ## Looks
 
-A Look is a saved room composition. The canvas includes immediate Evening,
-Reading, Movie, and Bright templates, saved Looks, and **Save current**, all
-applied to the lights named above the shelf.
-The built-in collection includes 48 curated static themes, all rendered through
-the same capability-aware planner. **Color themes** in the Look shelf previews a
-theme on those lights without saving a Look, with **Keep** and **Restore**; the
-complete collection is grouped by mood.
+Evening, Reading, Movie, and Bright apply immediately to the lights named
+above the shelf. **Save current** captures just those lights as a new Look.
+A saved Look opens a review from the sidebar, shelf, or library. Apply the
+overlap with your selection, or explicitly choose the listed saved lights
+in one room. If the sets do not overlap, only the saved group is offered.
+A room switch is named before you approve it. An empty selection sends
+nothing. A change in recipients while reviewing requires a new review.
+
+**Preview Looks** includes 48 curated static themes grouped by mood. Each
+uses the same capability-aware planner. **Keep** leaves the result in
+place with Undo available. **Restore** returns the lights the preview
+still controls. Neither action overwrites a manual change made since.
 
 The Look Composer has one row per light: whether it is in the Look, on or off,
-colour, and level.
+color, and level.
 
 - **This room** or **All rooms** sets which lights can change at all. Lights in
   other rooms change only if you include them. Editing one room's part of a Look
   that covers several leaves the rest of it as saved.
-- Power is its own choice. Recolouring a light that is off keeps it off.
+- Power is its own choice. Recoloring a light that is off keeps it off.
 - A light whose Look holds a segment, zone or panel layout keeps it until you
-  agree to replace it with one colour.
+  agree to replace it with one color.
 - Start from one of the quick palettes, or open **All** for every theme beside
-  Ember & Moss. Choosing one recolours the draft and sends nothing while Preview
+  Ember & Moss. Choosing one recolors the draft and sends nothing while Preview
   is off. **Revert** undoes the palette, name and rows together.
 - **Preview on lights** shows the draft on the included lights that are
   answering, and counts how many were reached, confirmed and skipped. With no
@@ -149,9 +162,9 @@ unattended automation.
 - Nanoleaf Shapes and Aurora, including pairing, controller layouts, per-panel
   designs, and live panel output
 - Nanoleaf Essentials Wi-Fi bulbs (NL75 A19/E26), paired over the same local
-  API and driven as a single colour/white emitter
+  API and driven as a single color/white emitter
 
-Unknown or partially reported hardware falls back to a safe single-colour
+Unknown or partially reported hardware falls back to a safe single-color
 capability. Physical output is best-effort: the app distinguishes a sent
 command from a state the fixture actually reported.
 

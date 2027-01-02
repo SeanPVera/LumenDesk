@@ -272,14 +272,19 @@ struct AddOrRepairRoomView: View {
 
     private var introduction: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.md) {
-            Image(systemName: "lightbulb.2.fill")
-                .font(.polarDisplay(34))
-                .foregroundStyle(Polar.select)
+            RoomPlanMark(size: 52)
+                .padding(12)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RadialGradient(colors: [Polar.violet.opacity(0.18), Polar.stage],
+                                   center: .center, startRadius: 0, endRadius: 150),
+                    in: RoundedRectangle(cornerRadius: Polar.radiusCard)
+                )
                 .accessibilityHidden(true)
-            Text("Find the lights on your network")
+            Text("Find lights on your network")
                 .font(.polarDisplay(26, weight: .bold))
                 .fixedSize(horizontal: false, vertical: true)
-            Text("LumenDesk looks for LIFX, Govee and Nanoleaf lights on the network this device is using. Your system may ask to allow access to devices on your local network; without it, lights can\u{2019}t be found or controlled.")
+            Text("LumenDesk needs local network access to find and control LIFX, Govee, and Nanoleaf lights. Choose Find lights to start the search.")
                 .font(.polarUI(14))
                 .foregroundStyle(Polar.meter)
                 .fixedSize(horizontal: false, vertical: true)
@@ -295,7 +300,7 @@ struct AddOrRepairRoomView: View {
                 }
                 .buttonStyle(PolarButtonStyle(kind: .quiet))
                 .accessibilityIdentifier("try-sample-room")
-                Text("The Sample Room has simulated lights. It searches for nothing and changes nothing you own.")
+                Text("Explore simulated lights without searching your network or changing your lights.")
                     .font(.polarUI(12))
                     .foregroundStyle(Polar.meter)
                     .fixedSize(horizontal: false, vertical: true)

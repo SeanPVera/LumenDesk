@@ -312,7 +312,7 @@ enum NanoleafSpatialAxis: String, Codable, CaseIterable, Identifiable {
         case .leftToRight: return "Left to right"
         case .topToBottom: return "Top to bottom"
         case .clockwise: return "Clockwise"
-        case .outward: return "Centre outward"
+        case .outward: return "Center outward"
         }
     }
 }

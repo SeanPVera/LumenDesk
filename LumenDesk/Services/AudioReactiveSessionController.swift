@@ -103,7 +103,7 @@ struct MusicGroove: Equatable, Identifiable {
         MusicGroove(id: "halftime", name: "Head-nod", bpm: 140, metre: 4, feel: .half, summary: "140 grid, felt 70. Snare on 3."),
         MusicGroove(id: "waltz", name: "Waltz", bpm: 90, metre: 3, feel: .straight, summary: "Kick on 1, lift on 3."),
         MusicGroove(id: "sixeight", name: "Six-eight", bpm: 72, metre: 6, feel: .straight, summary: "Two groups of three. Weight on 1 and 4."),
-        MusicGroove(id: "five", name: "Five-count", bpm: 110, metre: 5, feel: .straight, summary: "Odd metre. Kick on 1, snare on 4."),
+        MusicGroove(id: "five", name: "Five-count", bpm: 110, metre: 5, feel: .straight, summary: "Odd meter. Kick on 1, snare on 4."),
         MusicGroove(id: "seven", name: "Seven", bpm: 105, metre: 7, feel: .straight, summary: "3+2+2. Kick on 1, snare on 4 and 6."),
         MusicGroove(id: "breaks", name: "Breaks", bpm: 168, metre: 4, feel: .straight, summary: "Fast grid, snare chatter, hats between.")
     ]

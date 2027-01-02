@@ -158,7 +158,7 @@ struct NanoleafShapesStudio: View {
                  ?? "Waiting for the controller to report its layout.")
                 .font(.callout).foregroundStyle(Lumen.ash)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Panels can be painted once the arrangement is known. Power, brightness, colour and stored scenes still work.")
+            Text("Panels can be painted once the arrangement is known. Power, brightness, color and stored scenes still work.")
                 .font(.caption).foregroundStyle(Lumen.ash)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Read the layout again") { manager.refreshShapes(device) }
@@ -217,9 +217,9 @@ struct NanoleafShapesStudio: View {
         switch source {
         case .draft: origin = isPreviewing ? "Draft, previewing on the wall" : "Draft, not on the wall yet"
         case .sent: origin = "What LumenDesk last sent"
-        case .wholeWall: origin = "One colour across the wall"
+        case .wholeWall: origin = "One color across the wall"
         case .off: origin = "The wall is off"
-        case .unknown: origin = "Colours unknown: the wall is playing something LumenDesk can\u{2019}t read"
+        case .unknown: origin = "Colors unknown: the wall is playing something LumenDesk can\u{2019}t read"
         }
         return VStack(alignment: .leading, spacing: 4) {
             Text(origin).font(.caption.weight(.semibold)).foregroundStyle(Lumen.graphite)
@@ -235,7 +235,7 @@ struct NanoleafShapesStudio: View {
         if case .stream = wall.output, session == nil {
             return "Live frames carry each panel\u{2019}s level; master brightness is held at full while the show runs."
         }
-        return "Colours are shown before master brightness (\(Int((device.brightness * 100).rounded()))%)."
+        return "Colors are shown before master brightness (\(Int((device.brightness * 100).rounded()))%)."
     }
 
     private func selectionBar(_ layout: NanoleafLayout) -> some View {
@@ -395,13 +395,13 @@ struct NanoleafShapesStudio: View {
                     takeover(layout)
                 }
             case .solid:
-                Button("Start from the wall\u{2019}s colour") { startUniform(wallColor, origin: wallColor) }
+                Button("Start from the wall\u{2019}s color") { startUniform(wallColor, origin: wallColor) }
                     .buttonStyle(LumenPrimaryButtonStyle())
                 takeoverAlternatives(layout)
             case .white:
                 Button("Start from the wall\u{2019}s white") { startUniform(whiteColor, origin: whiteColor) }
                     .buttonStyle(LumenPrimaryButtonStyle())
-                Text("Panels take colour, not temperature: this starts from an RGB match for \(device.kelvin) K.")
+                Text("Panels take color, not temperature: this starts from an RGB match for \(device.kelvin) K.")
                     .font(.caption).foregroundStyle(Lumen.meter)
                 takeoverAlternatives(layout)
             default:
@@ -424,9 +424,9 @@ struct NanoleafShapesStudio: View {
 
     @ViewBuilder private func takeoverAlternatives(_ layout: NanoleafLayout) -> some View {
         HStack(spacing: 8) {
-            ColorPicker("One colour", selection: $startColor, supportsOpacity: false)
+            ColorPicker("One color", selection: $startColor, supportsOpacity: false)
                 .fixedSize()
-            Button("Start from this colour") {
+            Button("Start from this color") {
                 let color = panelColor(startColor)
                 startUniform(color, origin: color)
             }
@@ -448,7 +448,7 @@ struct NanoleafShapesStudio: View {
     private var takeoverReason: String {
         switch wall.output {
         case .nativeEffect(let name):
-            return "The wall is playing \u{201C}\(name)\u{201D}. Its panel colours can\u{2019}t be read, so choose where to start."
+            return "The wall is playing \u{201C}\(name)\u{201D}. Its panel colors can\u{2019}t be read, so choose where to start."
         case .off:
             return "The wall is off. Choose where to start; applying turns it on."
         case .unknown:
@@ -456,7 +456,7 @@ struct NanoleafShapesStudio: View {
         case .stream:
             return "A live show is streaming to the wall. Choose where to start."
         default:
-            return "\(wall.output.summary). Its panel colours can\u{2019}t be read, so choose where to start."
+            return "\(wall.output.summary). Its panel colors can\u{2019}t be read, so choose where to start."
         }
     }
 
@@ -492,7 +492,7 @@ struct NanoleafShapesStudio: View {
                         }
                     }
                 }
-                ColorPicker("Colour", selection: Binding(get: { paintColor }, set: { value in
+                ColorPicker("Color", selection: Binding(get: { paintColor }, set: { value in
                     paintColor = value
                     recolorContinuously(panelColor(value), layout: layout)
                 }), supportsOpacity: false)
@@ -501,8 +501,8 @@ struct NanoleafShapesStudio: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 120)
                         .onSubmit { paintHex(layout) }
-                        .accessibilityLabel("Exact colour as hex")
-                    Button("Set exact colour") { paintHex(layout) }
+                        .accessibilityLabel("Exact color as hex")
+                    Button("Set exact color") { paintHex(layout) }
                         .buttonStyle(LumenSecondaryButtonStyle(compact: true))
                 }
                 if let hexProblem { Text(hexProblem).font(.caption).foregroundStyle(Lumen.warn) }
@@ -569,7 +569,7 @@ struct NanoleafShapesStudio: View {
             }
         }
         .fixedSize()
-        .help("Spreads the theme\u{2019}s colours across the panels, left to right as the wall is oriented")
+        .help("Spreads the theme\u{2019}s colors across the panels, left to right as the wall is oriented")
     }
 
     // MARK: Panel details and list
@@ -659,7 +659,7 @@ struct NanoleafShapesStudio: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Panel \(numbers[panel.panelID] ?? 0), \(panel.kind.displayName)")
-                    .accessibilityValue(shown.colors[panel.panelID].map { NanoleafPanelColor(rgb: $0).spokenDescription } ?? "colour unknown")
+                    .accessibilityValue(shown.colors[panel.panelID].map { NanoleafPanelColor(rgb: $0).spokenDescription } ?? "color unknown")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -799,7 +799,7 @@ struct NanoleafShapesStudio: View {
         let origin: String
         switch session.origin {
         case .appliedDesign: origin = "Editing the design on the wall"
-        case .uniform: origin = "Started from one colour"
+        case .uniform: origin = "Started from one color"
         case .savedDesign(let name): origin = "Started from \u{201C}\(name)\u{201D}"
         case .controllerScene(let name): origin = "Started from the controller scene \u{201C}\(name)\u{201D}"
         }

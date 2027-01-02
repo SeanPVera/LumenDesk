@@ -17,6 +17,27 @@ final class ScreenCaptureTests: TouchTestCase {
         keep("default-14-landscape")
     }
 
+    func testQuickLooksClearTheDockAndColorOpensInPlace() {
+        openBedroom()
+        settle(0.6)
+        let dock = see("room-dock")
+        for key in ["evening", "reading", "movie", "bright"] {
+            let tile = see("quick-look-\(key)")
+            XCTAssertTrue(tile.isHittable)
+            XCTAssertLessThanOrEqual(tile.frame.maxY, dock.frame.minY + 1, "\(key) behind the dock")
+            XCTAssertLessThanOrEqual(tile.frame.maxX, app.frame.width)
+        }
+        tap("orb-Bedside")
+        tap("room-dock-controls")
+        XCTAssertTrue(see("room-output-mode").exists)
+        XCTAssertTrue(see("orb-Bedside").isHittable)
+        XCTAssertTrue(see("room-brightness").isHittable)
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+        keep("default-16-inline-color")
+        tap("room-dock-controls")
+        XCTAssertTrue(see("quick-look-bright").isHittable)
+    }
+
     func testMovieLookOnTheWholeRoom() {
         openBedroom()
         let before = value("light-row-Bedside")

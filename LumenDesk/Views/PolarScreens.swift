@@ -2,34 +2,15 @@ import SwiftUI
 
 // MARK: - Polar mark
 
-/// The app's mark in SwiftUI: seven lit hexagon panels in the blue → mint →
-/// amber gradient of the app icon. Used in the sidebar and empty states.
-struct LumenHexMark: View {
+/// Use the Plan artwork at every in-app entry point.
+struct RoomPlanMark: View {
     var size: CGFloat = 28
 
-    /// Axial offsets of the seven-panel cluster, as fractions of the mark.
-    private static let cells: [(x: CGFloat, y: CGFloat, color: Color)] = [
-        (0.50, 0.50, Polar.mint),
-        (0.50, 0.17, Polar.accent),
-        (0.79, 0.33, Polar.select),
-        (0.79, 0.67, Polar.mint),
-        (0.50, 0.83, Polar.amber),
-        (0.21, 0.67, Polar.amber),
-        (0.21, 0.33, Polar.accent)
-    ]
-
     var body: some View {
-        ZStack {
-            ForEach(Array(Self.cells.enumerated()), id: \.offset) { _, cell in
-                PolarHexagon()
-                    .fill(cell.color)
-                    .frame(width: size * 0.36, height: size * 0.31)
-                    .shadow(color: cell.color.opacity(0.7), radius: size * 0.08)
-                    .position(x: size * cell.x, y: size * cell.y)
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        Image("RoomPlanMark").resizable().renderingMode(.original)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 
@@ -72,6 +53,7 @@ struct LooksLibraryView: View {
     let room: Room
     /// Who applying something here changes.
     var target: RoomTarget = .wholeRoom
+    let review: (LightingScene) -> Void
     let compose: () -> Void
     /// Opens a saved Look in the composer.
     var edit: ((LightingScene) -> Void)? = nil
@@ -95,7 +77,7 @@ struct LooksLibraryView: View {
             PolarSheetHeader(title: "Looks \u{2014} \(room.name)",
                              detail: ids.isEmpty
                                  ? "No lights are selected, so nothing here can be applied."
-                                 : "Applying here changes \(targetTitle).") { dismiss() }
+                                 : "Everyday Looks apply to \(targetTitle). Review saved Looks before applying.") { dismiss() }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: PolarSpacing.lg) {
@@ -111,12 +93,12 @@ struct LooksLibraryView: View {
                                 let reached = ids.intersection(look.snapshots.keys).count
                                 lookCard(name: look.name,
                                          detail: reached == 0
-                                             ? "None of the selected lights"
+                                             ? "Outside selection · Review lights"
                                              : "Changes \(reached) light\(reached == 1 ? "" : "s") in \(room.name)",
                                          colors: colors(of: look)) {
-                                    manager.applyLook(look, deviceIDs: ids)
+                                    review(look)
                                 }
-                                .disabled(reached == 0)
+                                .disabled(ids.isEmpty || !lights.contains { look.snapshots[$0.id] != nil })
                                 .contextMenu { lookActions(look) }
                                 .overlay(alignment: .topTrailing) {
                                     Menu { lookActions(look) } label: {

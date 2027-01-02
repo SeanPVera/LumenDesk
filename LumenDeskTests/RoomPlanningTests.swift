@@ -1140,7 +1140,7 @@ final class RoomCanvasRenderTests: XCTestCase {
         for (name, device) in standalone {
             try await capture(name, LightPageView(device: device), manager, width: 1280, height: 900)
         }
-        try await capture("looks-library", LooksLibraryView(room: room, compose: {}), manager, width: 860, height: 620)
+        try await capture("looks-library", LooksLibraryView(room: room, review: { _ in }, compose: {}), manager, width: 860, height: 620)
         // Polar screens: Add lights (3 steps), Nanoleaf pairing, Live and
         // the empty room. The Sample Room keeps every one of them offline.
         try await capture("add-lights-discover", AddOrRepairRoomView(selectedRoomID: .constant(room.id), onFinish: {}),

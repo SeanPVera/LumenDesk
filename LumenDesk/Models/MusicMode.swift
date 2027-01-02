@@ -155,7 +155,7 @@ enum FixtureRole: String, Codable, CaseIterable, Identifiable {
         case .auto: return "Assigned from the fixture: RGBIC becomes motion, downstage becomes hit, rear becomes accent, otherwise wash."
         case .wash: return "Room fill. Softer swing, holds the palette."
         case .hit: return "Downbeat punch. Harder swing, follows the kick."
-        case .accent: return "Complementary colour on snare and percussion."
+        case .accent: return "Complementary color on snare and percussion."
         case .motion: return "Travels the room. RGBIC segments continue the path."
         case .off: return "Left out of this show without changing its current state."
         }
@@ -842,7 +842,7 @@ extension FixtureRole {
         case .accent:
             return "Answers the snare and cymbals in a second color. Works best on a light off to one side."
         case .motion:
-            return "Colour runs across it in time with the music. Best on a strip or any light with segments."
+            return "Color runs across it in time with the music. Best on a strip or any light with segments."
         case .off:
             return "Sits this song out. It keeps whatever it is showing right now and Music Mode never touches it."
         }

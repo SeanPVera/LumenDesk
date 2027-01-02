@@ -39,7 +39,10 @@ struct UITestFixture {
         if scenario == .bedroom, store.load().rooms.isEmpty {
             var state = PersistedApplicationState()
             let ids = Self.bulbs.map { "lifx:\(Self.address($0))" } + ["govee:\(Self.address(Self.strip))"]
-            state.rooms = [Room(name: "Bedroom", lightIDs: ids)]
+            let bedroom = Room(name: "Bedroom", lightIDs: ids)
+            state.rooms = [bedroom]
+            // Exercise the optional guide and its saved preference.
+            defaults.set(RoomGuide.bedroom.rawValue, forKey: RoomGuide.key(for: bedroom.id))
             state.customNames = [ids[ids.count - 1]: Self.strip, "lifx:\(Self.address("Desk"))": Self.longName]
             try? store.save(state)
             defaults.set(true, forKey: "LumenDesk.hasOnboarded.v1")

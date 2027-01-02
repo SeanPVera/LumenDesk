@@ -186,9 +186,10 @@ final class RoomSessionTests: XCTestCase {
     }
 
     func testGuideMirroringChangesTheLightPassAndNeverMovesAnAnchor() {
-        XCTAssertEqual(RoomGuide.suggested(for: "Main Bedroom"), .bedroom)
-        XCTAssertEqual(RoomGuide.suggested(for: "Living room"), .lounge)
-        XCTAssertEqual(RoomGuide.suggested(for: "Backyard"), .outline)
+        let sample = Room(name: "Sample Room")
+        XCTAssertEqual(RoomGuide.initial(for: sample, demo: true), .bedroom)
+        XCTAssertEqual(RoomGuide.initial(for: sample, demo: false), .outline)
+        XCTAssertEqual(RoomGuide.initial(for: Room(name: "Bedroom"), demo: false), .outline)
         let point = BedroomLighting.points[0]
         XCTAssertEqual(BedroomLighting.weight(at: point, from: point, mirrored: false), 1)
         XCTAssertLessThan(BedroomLighting.weight(at: point, from: point, mirrored: true), 0.01)

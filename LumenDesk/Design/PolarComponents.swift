@@ -1006,13 +1006,10 @@ enum RoomGuide: String, CaseIterable {
     case lounge = "Lounge"
     case studio = "Studio"
 
-    /// Only the default changes. An explicit local choice always wins.
-    static func suggested(for name: String) -> RoomGuide {
-        let words = Set(name.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
-        if name == "Sample Room" || !words.isDisjoint(with: ["bedroom", "bedrooms"]) { return .bedroom }
-        if !words.isDisjoint(with: ["lounge", "living"]) { return .lounge }
-        if !words.isDisjoint(with: ["studio", "office"]) { return .studio }
-        return .outline
+    /// Only the isolated sample room starts furnished. A saved local
+    /// preference always takes precedence over the initial value.
+    static func initial(for room: Room, demo: Bool) -> RoomGuide {
+        demo && room.name == "Sample Room" ? .bedroom : .outline
     }
 
     static func key(for roomID: UUID) -> String { "LumenDesk.guide.\(roomID.uuidString)" }
@@ -1046,7 +1043,11 @@ struct BedroomLighting {
         var weights = Array(repeating: 0.0, count: points.count)
         for source in sources where source.brightness > 0 {
             let rgb = source.color.rgbComponents
-            let radiance = SIMD3(rgb.r, rgb.g, rgb.b) * pow(min(1, source.brightness), 0.72)
+            // The study uses the same response curves for hue and level.
+            // Clamp extended-gamut values before fractional powers.
+            func channel(_ value: Double) -> Double { pow(min(1, max(0, value)), 1.55) }
+            let radiance = SIMD3(channel(rgb.r), channel(rgb.g), channel(rgb.b))
+                * pow(min(1, source.brightness), 0.72)
             for (i, point) in points.enumerated() {
                 let w = weight(at: point, from: source.position, mirrored: mirrored)
                 weights[i] += w
@@ -1054,7 +1055,7 @@ struct BedroomLighting {
             }
         }
         return sums.enumerated().map { i, sum in
-            let tint = sum * (0.82 / max(0.78, weights[i]))
+            let tint = sum * (1.0 / max(0.82, weights[i]))
             return Color(red: tint.x, green: tint.y, blue: tint.z)
         }
     }
@@ -1068,13 +1069,16 @@ struct BedroomFloor: View {
     var body: some View {
         ZStack {
             Polar.stage
-            Image("BedroomPass0").resizable()
-                .colorMultiply(Color(hex: 0x414458))
+            // The pass intensity is stored in the alpha channel. Tint the
+            // mask explicitly so bitmap capture and on-screen compositing
+            // both preserve the dark floor and independent light colors.
+            Color(hex: 0x3A3D53)
+                .mask(Image("BedroomPass0").resizable())
                 .blendMode(.plusLighter)
             ForEach(tints.indices, id: \.self) { i in
-                Image("BedroomPass\(i + 1)").resizable()
-                    .colorMultiply(tints[i])
-                    .opacity(subdued ? 0.24 : 0.91)
+                tints[i]
+                    .mask(Image("BedroomPass\(i + 1)").resizable())
+                    .opacity(subdued ? 0.28 : 0.96)
                     .blendMode(.plusLighter)
             }
         }

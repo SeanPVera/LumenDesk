@@ -24,9 +24,10 @@ is active.
   light list below the plan in portrait and beside it in landscape when
   space allows. A narrow window uses the phone layout.
 - Choose a visual guide in the room menu or above the plan. Bedroom and
-  Sample Room start with the furnished bedroom, living rooms with Lounge
-  and offices with Studio. Other names start with Outline. A local choice
-  takes precedence. Mirror or change the guide without moving lights.
+  adds a furnished plan. You can also pick Lounge, Studio, or Outline.
+  Only the simulated Sample Room starts furnished. Other rooms use
+  Outline until you choose a guide on this device. Mirror or change
+  the guide without moving lights.
   Bedroom combines six local renders with the current fixture colors,
   levels and positions. It illustrates relative lighting, not measured lux.
 - Selection exposes shared power, brightness, white point, and color controls,

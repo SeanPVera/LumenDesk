@@ -317,7 +317,7 @@ struct RoomCanvasShellView: View {
     @ViewBuilder
     private var roomDetail: some View {
         if let selectedRoom {
-            RoomCanvasWorkspace(room: selectedRoom, session: session)
+            RoomCanvasWorkspace(room: selectedRoom, session: session, demo: manager.isDemoMode)
                 .id(selectedRoom.id)
         } else {
             RoomCanvasEmptyState(openSetup: { session.present(.addLights) })
@@ -880,11 +880,12 @@ struct RoomCanvasWorkspace: View {
     @AppStorage private var guide: RoomGuide
     @AppStorage private var mirrorGuide: Bool
 
-    init(room: Room, session: RoomCanvasSessionStore) {
+    init(room: Room, session: RoomCanvasSessionStore, demo: Bool = false) {
         self.room = room
         self.session = session
         // Decorative settings are local. They never rewrite saved anchors.
-        _guide = AppStorage(wrappedValue: RoomGuide.suggested(for: room.name), RoomGuide.key(for: room.id))
+        _guide = AppStorage(wrappedValue: RoomGuide.initial(for: room, demo: demo),
+                            RoomGuide.key(for: room.id))
         _mirrorGuide = AppStorage(wrappedValue: false, "LumenDesk.mirrorGuide.\(room.id.uuidString)")
     }
 
@@ -1806,7 +1807,7 @@ struct DirectionARoomField: View {
     private func washOpacity(furnished: Bool) -> Double {
         if subdued || contrast == .increased { return 0.12 }
         if reduceTransparency { return 0.24 }
-        return furnished ? 0.47 : 0.82
+        return furnished ? 0.35 : 0.82
     }
 
     private func bedroom(in size: CGSize, horizontal: CGFloat, vertical: CGFloat) -> some View {

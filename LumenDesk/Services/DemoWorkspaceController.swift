@@ -219,9 +219,20 @@ final class DemoWorkspaceController {
         shapes.nanoleafEffects = ["Northern Lights", "Forest", "Beatdrop"]
         workspace.devices.append(shapes)
 
+        // Only the simulated room has a known floor plan. Keep the desk
+        // strip and floor lamp by their furniture at every window size.
         let sampleRoom = Room(
             name: "Sample Room",
-            lightIDs: workspace.devices.map(\.id)
+            lightIDs: workspace.devices.map(\.id),
+            fixtureAnchors: [
+                "demo:0": PlanAnchor(x: 0.15, y: 0.20),
+                "demo:1": PlanAnchor(x: 0.88, y: 0.27),
+                "demo:2": PlanAnchor(x: 0.43, y: 0.14),
+                "demo:3": PlanAnchor(x: 0.60, y: 0.79),
+                "demo:4": PlanAnchor(x: 0.08, y: 0.60),
+                "demo:5": PlanAnchor(x: 0.34, y: 0.79),
+                shapes.id: PlanAnchor(x: 0.86, y: 0.79)
+            ]
         )
         workspace.rooms = [sampleRoom]
 

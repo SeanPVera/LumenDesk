@@ -110,6 +110,8 @@ still controls. Neither action overwrites a manual change made since.
 The Look Composer has one row per light: whether it is in the Look, on or off,
 color, and level.
 
+- Starting a preview outside the original selection names the lights and
+  asks first. You can still edit and save a draft without starting a preview.
 - **This room** or **All rooms** sets which lights can change at all. Lights in
   other rooms change only if you include them. Editing one room's part of a Look
   that covers several leaves the rest of it as saved.

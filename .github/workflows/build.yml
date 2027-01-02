@@ -39,6 +39,9 @@ jobs:
             git diff --check HEAD^..HEAD
           fi
 
+      - name: Check US spelling in app copy
+        run: python3 scripts/check_ui_english.py
+
       - name: Audit the lighting theme catalog
         shell: bash
         run: |

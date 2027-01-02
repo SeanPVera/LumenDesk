@@ -93,11 +93,12 @@ final class AccessibilityTests: XCTestCase {
         // The room picture inside a 320-point screen: page and stage insets
         // off the width, and the height a room of that size is given.
         for count in [1, 2, 3, 4, 5, 6, 7, 8, 12, 20] {
-            let height = RoomWorkspaceLayout.fieldHeight(count: count, available: 500)
-            let points = PlanLayout.defaultAnchors(count: count).map { CGPoint(x: $0.x * 220, y: $0.y * (height - 84)) }
+            let height = RoomWorkspaceLayout.compactHeight(count: count, height: 500, reserved: 370)
+            let travel = height - 2 * RoomWorkspaceLayout.verticalInset(height: height, condensed: true)
+            let points = PlanLayout.defaultAnchors(count: count).map { CGPoint(x: $0.x * 220, y: $0.y * travel) }
             XCTAssertEqual(points.count, count)
             for i in points.indices {
-                XCTAssertTrue((0...220).contains(points[i].x) && (0...height - 84).contains(points[i].y), "\(count): \(points[i])")
+                XCTAssertTrue((0...220).contains(points[i].x) && (0...travel).contains(points[i].y), "\(count): \(points[i])")
                 for j in points.indices where j > i {
                     let apart = max(abs(points[i].x - points[j].x), abs(points[i].y - points[j].y))
                     XCTAssertGreaterThanOrEqual(apart, 43.9, "\(count) lights: \(i) and \(j) overlap")

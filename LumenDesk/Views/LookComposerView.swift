@@ -108,6 +108,8 @@ struct LookComposerView: View {
     @State private var showingStage: Bool = false
     @State private var showingPalettes: Bool = false
     @State private var confirmingDiscard: Bool = false
+    @State private var reviewingPreview = false
+    @State private var previewCandidates: Set<String> = []
     @State private var exported: RoomLookBackupDocument? = nil
     @FocusState private var editingName: Bool
 
@@ -169,7 +171,7 @@ struct LookComposerView: View {
             // draft stays on screen and nothing is sent.
             guard previewOn else { return }
             do { try await Task.sleep(nanoseconds: 140_000_000) } catch { return }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, previewOn else { return }
             sendPreview()
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumenCommand)) { note in
@@ -181,6 +183,16 @@ struct LookComposerView: View {
         }
         // Swiping the sheet away would drop the draft without asking.
         .interactiveDismissDisabled(draft?.hasChanges == true)
+        .confirmationDialog("Preview beyond your selection?", isPresented: $reviewingPreview,
+                            titleVisibility: .visible) {
+            Button(previewCandidates.count == 1 ? "Preview on 1 light" : "Preview on \(previewCandidates.count) lights") {
+                guard draft?.activeIDs == previewCandidates else { return }
+                sendPreview()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This draft includes lights outside the original selection. Preview will use \(previewNames).")
+        }
         .confirmationDialog("Discard your changes to this Look?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Keep editing", role: .cancel) {}
@@ -575,9 +587,27 @@ struct LookComposerView: View {
         return "Preview off. \(eligibility.eligible) of \(eligibility.requested) lights can show it; the rest aren\u{2019}t answering."
     }
 
+    private var previewNames: String {
+        tableLights.filter { previewCandidates.contains($0.id) }.map {
+            let room = roomOf($0.id)?.name ?? "No room"
+            return "\($0.label) (\(room))"
+        }.joined(separator: ", ")
+    }
+
     private var previewBinding: Binding<Bool> {
         Binding(get: { previewOn }, set: { on in
-            if on { sendPreview() } else { manager.endPreview(ownedBy: owner, restore: true) }
+            guard on else {
+                manager.endPreview(ownedBy: owner, restore: true)
+                return
+            }
+            guard let draft else { return }
+            let opening = target.deviceIDs(in: manager.devices(in: currentRoom).map(\.id))
+            if draft.activeIDs.isSubset(of: opening) {
+                sendPreview()
+            } else {
+                previewCandidates = draft.activeIDs
+                reviewingPreview = true
+            }
         })
     }
 

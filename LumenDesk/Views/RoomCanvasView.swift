@@ -117,9 +117,8 @@ struct RoomCanvasShellView: View {
     @AppStorage(AppPreferenceKey.roomCanvasOpenRequest) private var openRoomRequest = ""
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var columns: NavigationSplitViewVisibility = .automatic
-    #endif
-    #if os(macOS)
+    @State private var columns: NavigationSplitViewVisibility = .detailOnly
+    #else
     @State private var columns: NavigationSplitViewVisibility = .all
     #endif
     let startInSetup: Bool
@@ -287,7 +286,11 @@ struct RoomCanvasShellView: View {
             }
         } else {
             NavigationSplitView(columnVisibility: $columns) {
-                RoomCanvasSidebar(session: session, isCompact: false)
+                RoomCanvasSidebar(session: session, isCompact: false, didSelectRoom: {
+                    #if os(iOS)
+                    columns = .detailOnly
+                    #endif
+                })
                     #if os(macOS)
                     .navigationSplitViewColumnWidth(min: 192, ideal: 218, max: 280)
                     #else
@@ -535,6 +538,7 @@ private struct RoomCanvasSidebar: View {
     /// The whole screen on iPhone, where rows lead somewhere and nobody has a
     /// Command key.
     let isCompact: Bool
+    var didSelectRoom: () -> Void = {}
 
     #if os(iOS)
     private static let showsName = false
@@ -612,7 +616,7 @@ private struct RoomCanvasSidebar: View {
                             .contextMenu {
                                 Button("Review and apply") { session.review(look, manager: manager) }
                                     .disabled(session.plan(for: look, manager: manager) == nil)
-                                Button("Edit in Composer\u{2026}") {
+                                Button(editTitle(for: look)) {
                                     guard let room = LookDraftBuilder.room(for: look, rooms: manager.rooms,
                                                                            preferring: session.selectedRoomID) else { return }
                                     if room.id != session.selectedRoomID {
@@ -676,11 +680,19 @@ private struct RoomCanvasSidebar: View {
         }
     }
 
-    /// "Bedroom · 4 lights": who a sidebar Look is about to change.
+    private func editTitle(for look: LightingScene) -> String {
+        if let room = LookDraftBuilder.room(for: look, rooms: manager.rooms, preferring: session.selectedRoomID),
+           room.id != session.selectedRoomID {
+            return "Open \(room.name) and edit in Composer…"
+        }
+        return "Edit in Composer…"
+    }
+
+    /// The saved scope is separate from what the person has selected.
     private func sidebarScope(of look: LightingScene) -> String? {
         guard let room = LookDraftBuilder.room(for: look, rooms: manager.rooms,
                                                preferring: session.selectedRoomID) else { return nil }
-        let count = room.lightIDs.filter { look.snapshots[$0] != nil }.count
+        let count = manager.devices(in: room).filter { look.snapshots[$0.id] != nil }.count
         return "\(room.name) \u{00B7} \(count) light\(count == 1 ? "" : "s")"
     }
 
@@ -694,6 +706,7 @@ private struct RoomCanvasSidebar: View {
         return HStack(spacing: 4) {
             Button {
                 session.select(room, devices: lights)
+                didSelectRoom()
             } label: {
                 HStack(spacing: 10) {
                     RoomLightThumbnail(room: room, lights: lights)
@@ -847,12 +860,10 @@ enum RoomWorkspaceLayout {
         return min(max(minimum, 390), max(minimum, height - reserved))
     }
 
-    static func fieldHeight(count: Int, available: CGFloat) -> CGFloat {
-        switch count {
-        case ...6: return min(340, max(254, available * 0.355))
-        case ...12: return 340
-        default: return 420
-        }
+    /// Leave 170 points of vertical travel for the two default rows.
+    /// Their separation is 26% of that distance, just over a 44-point tap.
+    static func verticalInset(height: CGFloat, condensed: Bool) -> CGFloat {
+        condensed ? min(42, max(25, (height - 170) / 2)) : 46
     }
 }
 
@@ -929,6 +940,7 @@ struct RoomCanvasWorkspace: View {
             if targets.isEmpty { showingOutput = false }
         }
         .onChange(of: running) { _ in showingOutput = false }
+        .onChange(of: manager.lookPreview?.id) { _ in showingOutput = false }
         .onDisappear { if session.isArranging { session.isArranging = false } }
     }
 
@@ -1061,7 +1073,6 @@ struct RoomCanvasWorkspace: View {
 
     private var inlineOutput: Bool {
         showingOutput && !targets.isEmpty && !session.isArranging && !running
-            && manager.lookPreview?.owner != .shelf(roomID: room.id)
     }
 
     @ViewBuilder
@@ -1093,6 +1104,9 @@ struct RoomCanvasWorkspace: View {
                     .frame(height: planHeight)
             }
             if !session.isArranging {
+                if inlineOutput && manager.lookPreview?.owner == .shelf(roomID: room.id) {
+                    LookPreviewBar(owner: .shelf(roomID: room.id))
+                }
                 compactTools
                     .background(GeometryReader { proxy in
                         Color.clear.preference(key: ToolsHeightKey.self, value: proxy.size.height)
@@ -1570,7 +1584,7 @@ struct DirectionARoomField: View {
             let compactWidth = geometry.size.width < 520
             let condensed = compactWidth || geometry.size.height < 420
             let horizontalInset: CGFloat = compactWidth ? 34 : 54
-            let verticalInset: CGFloat = geometry.size.height < 254 ? 32 : (condensed ? 42 : 46)
+            let verticalInset = RoomWorkspaceLayout.verticalInset(height: geometry.size.height, condensed: condensed)
             // Names stop fitting well before orbs do; the list below has them.
             let dense = compactWidth && Self.isDense(labels(size: geometry.size, horizontalInset: horizontalInset,
                                                             verticalInset: verticalInset))

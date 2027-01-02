@@ -40,7 +40,7 @@ enum NanoleafOutputState: Equatable {
         switch self {
         case .unknown: return "Not read from the controller yet"
         case .off: return "Off"
-        case .solid: return "One colour across the wall"
+        case .solid: return "One color across the wall"
         case .white: return "White across the wall"
         case .nativeEffect(let name): return "Controller scene \u{201C}\(name)\u{201D}"
         case .design(let confirmed): return confirmed ? "LumenDesk design, reported by the controller" : "LumenDesk design, sent"
@@ -77,7 +77,7 @@ enum NanoleafOutputState: Equatable {
         default:
             if effectsList.contains(selectedEffect) { return .nativeEffect(name: selectedEffect) }
             if case .stream(let owner) = claim { return .stream(owner: owner) }
-            return .external("A mode LumenDesk does not recognise")
+            return .external("A mode LumenDesk does not recognize")
         }
     }
 }

@@ -374,7 +374,7 @@ struct ColorBulbControls: View {
 
     private var colours: some View {
         VStack(alignment: .leading, spacing: PolarSpacing.sm) {
-            Text("Colour")
+            Text("Color")
                 .font(.polarUI(12, weight: .semibold))
                 .foregroundStyle(Polar.meter)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(max(34, PolarTouch.minimum)), spacing: 8), count: 4),
@@ -394,12 +394,12 @@ struct ColorBulbControls: View {
                 }
             }
             HStack(spacing: 8) {
-                ColorPicker("Custom colour", selection: Binding(
+                ColorPicker("Custom color", selection: Binding(
                     get: { device.color },
                     set: { manager.setColor(device, color: $0) }
                 ), supportsOpacity: false)
                 .polarColorWell(device.color, width: max(30, PolarTouch.minimum), height: max(30, PolarTouch.minimum))
-                .accessibilityLabel("Custom colour")
+                .accessibilityLabel("Custom color")
                 Text("Custom").font(.polarUI(12, weight: .semibold)).foregroundStyle(Polar.meter)
             }
         }

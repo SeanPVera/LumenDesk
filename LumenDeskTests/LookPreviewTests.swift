@@ -37,6 +37,25 @@ final class LookPreviewTests: XCTestCase {
         XCTAssertEqual(Double(sent.brightness) / 65_535, 0.44, accuracy: 0.01, "44% is the last thing it was told")
     }
 
+    func testARunningPreviewAsksBeforeItReachesAnotherLight() {
+        var consent = PreviewConsent(opening: ["bed", "desk"])
+        XCTAssertFalse(consent.mustAsk(about: ["bed"]))
+        XCTAssertFalse(consent.mustAsk(about: ["bed", "desk"]))
+
+        // The draft grows to take in another room while the preview runs.
+        XCTAssertTrue(consent.mustAsk(about: ["bed", "hall"]))
+        XCTAssertEqual(consent.heldBack(from: ["bed", "hall"]), ["hall"])
+        consent.approve(["bed", "hall"])
+        XCTAssertFalse(consent.mustAsk(about: ["bed", "hall"]))
+        XCTAssertEqual(consent.allowed, ["bed", "desk", "hall"])
+
+        // Agreeing to one light says nothing about the next.
+        XCTAssertTrue(consent.mustAsk(about: ["hall", "porch"]))
+        consent.decline()
+        XCTAssertFalse(consent.mustAsk(about: ["hall", "porch"]), "No is asked for once")
+        XCTAssertEqual(consent.heldBack(from: ["hall", "porch"]), ["porch"], "and it still means no")
+    }
+
     func testKeepLeavesTheLightsAndUndoGoesBackToBefore() async throws {
         let rig = LightRig()
         let light = try await rig.addLIFX("Lamp", brightness: 0.55)

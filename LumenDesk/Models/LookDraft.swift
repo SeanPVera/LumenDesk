@@ -294,6 +294,29 @@ enum LookDraftBuilder {
     }
 }
 
+// MARK: - Who a preview may reach
+
+/// The lights one composer preview may show itself on: the ones the room's
+/// controls were aimed at, and any the person has since agreed to by name.
+/// The rest of the draft waits, whatever is ticked while the preview runs.
+struct PreviewConsent: Equatable {
+    private(set) var allowed: Set<String>
+    /// Said no once. The preview goes on without those lights, and doesn't
+    /// ask again until it is turned off and on.
+    private(set) var declined = false
+
+    init(opening: Set<String> = []) { allowed = opening }
+
+    /// Lights in the draft the preview is leaving alone.
+    func heldBack(from active: Set<String>) -> Set<String> { active.subtracting(allowed) }
+
+    func mustAsk(about active: Set<String>) -> Bool { !declined && !heldBack(from: active).isEmpty }
+
+    mutating func approve(_ ids: Set<String>) { allowed.formUnion(ids) }
+
+    mutating func decline() { declined = true }
+}
+
 // MARK: - One composition
 
 /// Everything the composer has been told and nobody has saved: the rows, who

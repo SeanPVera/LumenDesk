@@ -89,7 +89,7 @@ struct MenuBarPopoverView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            LumenHexMark(size: 24)
+            RoomPlanMark(size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text("LumenDesk")
                     .font(.polarDisplay(15, weight: .bold))

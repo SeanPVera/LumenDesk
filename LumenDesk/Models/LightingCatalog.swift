@@ -203,15 +203,15 @@ enum LightingCatalog {
         add("mulled-wine", "Mulled Wine", "Wine and garnet held low, with one slice of orange peel.", .warmth, "cup.and.saucer.fill", [0x7A1C33, 0xB32D3C, 0xD9803C, 0xC2A05E], 0.38, .anchored)
         add("lantern-street", "Lantern Street", "Sodium-gold street light with a deep teal shadow behind it.", .warmth, "lamp.ceiling.fill", [0xFFA63C, 0xE07326, 0xB44A18, 0x1F4E52], 0.54, .anchored)
         add("cocoa-rose", "Cocoa Rose", "Cocoa deepening into blush and warm cream. No orange in it.", .warmth, "heart.fill", [0x63332F, 0xC47C76, 0xEDAFA8, 0xF7DBCE], 0.50, .gradient)
-        add("brass-smoke", "Brass & Smoke", "Old brass and tobacco over grey smoke, with a single ember.", .warmth, "smoke.fill", [0xC79A42, 0x8A6B33, 0x5A5550, 0xA33518], 0.44, .anchored)
+        add("brass-smoke", "Brass & Smoke", "Old brass and tobacco over gray smoke, with a single ember.", .warmth, "smoke.fill", [0xC79A42, 0x8A6B33, 0x5A5550, 0xA33518], 0.44, .anchored)
         add("paper-lantern", "Paper Lantern", "Warm paper glow carrying a faint persimmon and a thread of jade.", .warmth, "lamp.table.fill", [0xFFD9A0, 0xF2B071, 0xD9674B, 0x8FA87A], 0.56, .wash)
 
         // MARK: Nature — landscape light, mostly desaturated
-        add("petrichor", "Petrichor", "Wet stone and damp moss. Grey-green, flat, and quiet.", .nature, "cloud.drizzle.fill", [0xA8B8B6, 0x7E9390, 0x5E6F73, 0x46605A], 0.46, .wash)
+        add("petrichor", "Petrichor", "Wet stone and damp moss. Gray-green, flat, and quiet.", .nature, "cloud.drizzle.fill", [0xA8B8B6, 0x7E9390, 0x5E6F73, 0x46605A], 0.46, .wash)
         add("salt-flat", "Salt Flat", "Bleached white with pale mineral blue, faint pink, and dry straw.", .nature, "sun.haze.fill", [0xE4EEF2, 0xB4CEDC, 0xE6C6CE, 0xD6CCA8], 0.74, .gradient)
         add("kelp-forest", "Kelp Forest", "Dark water and olive kelp, cut by one shaft of amber sun.", .nature, "fish.fill", [0x123F3A, 0x2C6B4F, 0x6E8F3C, 0xD9A441], 0.50, .gradient)
         add("glacier-melt", "Glacier Melt", "Ice blue thinning into meltwater, over crevasse blue and silt.", .nature, "snowflake", [0xBDE6F2, 0x6FB8D9, 0x1F5F85, 0x9AA6A8], 0.62, .gradient)
-        add("thunder-plain", "Thunder Plain", "Storm grey and bruised violet with wheat gold under it.", .nature, "cloud.bolt.fill", [0x3A4750, 0x5C5A72, 0x8C8A5E, 0xD9C27E], 0.48, .anchored)
+        add("thunder-plain", "Thunder Plain", "Storm gray and bruised violet with wheat gold under it.", .nature, "cloud.bolt.fill", [0x3A4750, 0x5C5A72, 0x8C8A5E, 0xD9C27E], 0.48, .anchored)
 
         // MARK: Jewel — one saturated stone, one metal, and somewhere dark to sit
         add("emerald-study", "Emerald Study", "Deep emerald with brass, against near-black bottle green.", .jewel, "books.vertical.fill", [0x0B6B45, 0x139960, 0xC9A227, 0x06332A], 0.46, .anchored)
@@ -231,7 +231,7 @@ enum LightingCatalog {
         add("linen-dusk", "Linen Dusk", "Oat linen and faded denim with a soft clay warmth.", .dreamy, "sunset.fill", [0xEFDCC0, 0x8FA6C4, 0xC9A08A, 0xF7EEDC], 0.52, .gradient)
         add("peony-fade", "Peony Fade", "Peony pink fading into cream, with a quiet sage behind.", .dreamy, "sparkle", [0xF4C2CC, 0xE49AAE, 0xF8E6D4, 0xAEC2A0], 0.56, .gradient)
         add("sea-glass", "Sea Glass", "Misted aqua and mint over pale sand. Nothing saturated.", .dreamy, "wind", [0x9CDCC6, 0x6FBCB4, 0xDCE8C0, 0xC4E2E8], 0.60, .wash)
-        add("cashmere", "Cashmere", "Warm grey and taupe with a mauve you almost miss.", .dreamy, "moon.fill", [0xDCCFC0, 0xA89080, 0xC496A6, 0xF2E9DE], 0.50, .wash)
+        add("cashmere", "Cashmere", "Warm gray and taupe with a mauve you almost miss.", .dreamy, "moon.fill", [0xDCCFC0, 0xA89080, 0xC496A6, 0xF2E9DE], 0.50, .wash)
         add("nightlight", "Nightlight", "Low amber against plum and near-black blue. For three in the morning.", .dreamy, "moon.zzz.fill", [0x8C5A2B, 0x4A2340, 0x1A1F3A, 0xD9A05E], 0.16, .anchored)
 
         // MARK: Everyday — light you can actually live under

@@ -84,10 +84,10 @@ struct GoveeSegmentEditorView: View {
         .background(embedded ? AnyView(Color.clear) : AnyView(Polar.stage))
         .confirmationDialog("Replace the pattern on \(device.label)?",
                             isPresented: $confirmingUniformLayout, titleVisibility: .visible) {
-            Button("Apply one colour", role: .destructive, action: applyToLight)
+            Button("Apply one color", role: .destructive, action: applyToLight)
             Button("Keep editing", role: .cancel) {}
         } message: {
-            Text("This applies one colour across the layout. Each zone keeps its draft brightness and power.")
+            Text("This applies one color across the layout. Each zone keeps its draft brightness and power.")
         }
         .onAppear(perform: load)
         .onDisappear {

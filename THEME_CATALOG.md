@@ -6,9 +6,9 @@ overwrites it.
 
 48 themes. **Output** is the theme's overall brightness. **Spread**
 is how the palette is meant to land across a room and along a strip.
-**Distribution** shows each colour's share of the fixtures at that spread.
+**Distribution** shows each color's share of the fixtures at that spread.
 
-Palettes are authored as chroma plus level. The colour travels to the light at
+Palettes are authored as chroma plus level. The color travels to the light at
 full value and the level rides the brightness channel, so a LIFX bulb and a
 Govee bulb given the same entry emit the same thing.
 
@@ -25,7 +25,7 @@ Govee bulb given the same entry emit the same thing.
 
 | Theme | Mood | Output | Spread | Palette | Distribution |
 | --- | --- | --- | --- | --- | --- |
-| **Brass & Smoke**<br>`brass-smoke` | Old brass and tobacco over grey smoke, with a single ember. | 44% | anchored | `#C79A42` `#8A6B33` `#5A5550` `#A33518` | 62% / 12% / 12% / 12% |
+| **Brass & Smoke**<br>`brass-smoke` | Old brass and tobacco over gray smoke, with a single ember. | 44% | anchored | `#C79A42` `#8A6B33` `#5A5550` `#A33518` | 62% / 12% / 12% / 12% |
 | **Cocoa Rose**<br>`cocoa-rose` | Cocoa deepening into blush and warm cream. No orange in it. | 50% | gradient | `#63332F` `#C47C76` `#EDAFA8` `#F7DBCE` | 25% / 25% / 25% / 25% |
 | **Lantern Street**<br>`lantern-street` | Sodium-gold street light with a deep teal shadow behind it. | 54% | anchored | `#FFA63C` `#E07326` `#B44A18` `#1F4E52` | 62% / 12% / 12% / 12% |
 | **Mulled Wine**<br>`mulled-wine` | Wine and garnet held low, with one slice of orange peel. | 38% | anchored | `#7A1C33` `#B32D3C` `#D9803C` `#C2A05E` | 62% / 12% / 12% / 12% |
@@ -37,9 +37,9 @@ Govee bulb given the same entry emit the same thing.
 | --- | --- | --- | --- | --- | --- |
 | **Glacier Melt**<br>`glacier-melt` | Ice blue thinning into meltwater, over crevasse blue and silt. | 62% | gradient | `#BDE6F2` `#6FB8D9` `#1F5F85` `#9AA6A8` | 25% / 25% / 25% / 25% |
 | **Kelp Forest**<br>`kelp-forest` | Dark water and olive kelp, cut by one shaft of amber sun. | 50% | gradient | `#123F3A` `#2C6B4F` `#6E8F3C` `#D9A441` | 25% / 25% / 25% / 25% |
-| **Petrichor**<br>`petrichor` | Wet stone and damp moss. Grey-green, flat, and quiet. | 46% | wash | `#A8B8B6` `#7E9390` `#5E6F73` `#46605A` | 85% / 5% / 5% / 5% |
+| **Petrichor**<br>`petrichor` | Wet stone and damp moss. Gray-green, flat, and quiet. | 46% | wash | `#A8B8B6` `#7E9390` `#5E6F73` `#46605A` | 85% / 5% / 5% / 5% |
 | **Salt Flat**<br>`salt-flat` | Bleached white with pale mineral blue, faint pink, and dry straw. | 74% | gradient | `#E4EEF2` `#B4CEDC` `#E6C6CE` `#D6CCA8` | 25% / 25% / 25% / 25% |
-| **Thunder Plain**<br>`thunder-plain` | Storm grey and bruised violet with wheat gold under it. | 48% | anchored | `#3A4750` `#5C5A72` `#8C8A5E` `#D9C27E` | 62% / 12% / 12% / 12% |
+| **Thunder Plain**<br>`thunder-plain` | Storm gray and bruised violet with wheat gold under it. | 48% | anchored | `#3A4750` `#5C5A72` `#8C8A5E` `#D9C27E` | 62% / 12% / 12% / 12% |
 | **Afterglow** *(existing)*<br>`afterglow` | A mellow horizon of peach, coral, rose, and fading violet. | 64% | gradient | `#FFB36B` `#FF6F61` `#F24B88` `#7B4BD4` | 25% / 25% / 25% / 25% |
 | **Aurora Veil** *(existing)*<br>`aurora` | Icy turquoise, violet, and arctic blue drift across the room. | 72% | gradient | `#38E8D4` `#6D7CFF` `#B65CFF` `#2EA9FF` | 25% / 25% / 25% / 25% |
 | **Candy Cloud** *(existing)*<br>`candy-cloud` | Soft strawberry, cotton-candy blue, and whipped lavender. | 62% | scattered | `#FF9EBB` `#8FD8FF` `#D5A6FF` `#FFD0E5` | 25% / 25% / 25% / 25% |
@@ -79,7 +79,7 @@ Govee bulb given the same entry emit the same thing.
 
 | Theme | Mood | Output | Spread | Palette | Distribution |
 | --- | --- | --- | --- | --- | --- |
-| **Cashmere**<br>`cashmere` | Warm grey and taupe with a mauve you almost miss. | 50% | wash | `#DCCFC0` `#A89080` `#C496A6` `#F2E9DE` | 85% / 5% / 5% / 5% |
+| **Cashmere**<br>`cashmere` | Warm gray and taupe with a mauve you almost miss. | 50% | wash | `#DCCFC0` `#A89080` `#C496A6` `#F2E9DE` | 85% / 5% / 5% / 5% |
 | **Linen Dusk**<br>`linen-dusk` | Oat linen and faded denim with a soft clay warmth. | 52% | gradient | `#EFDCC0` `#8FA6C4` `#C9A08A` `#F7EEDC` | 25% / 25% / 25% / 25% |
 | **Nightlight**<br>`nightlight` | Low amber against plum and near-black blue. For three in the morning. | 16% | anchored | `#8C5A2B` `#4A2340` `#1A1F3A` `#D9A05E` | 62% / 12% / 12% / 12% |
 | **Peony Fade**<br>`peony-fade` | Peony pink fading into cream, with a quiet sage behind. | 56% | gradient | `#F4C2CC` `#E49AAE` `#F8E6D4` `#AEC2A0` | 25% / 25% / 25% / 25% |
@@ -103,11 +103,11 @@ Govee bulb given the same entry emit the same thing.
 
 | Spread | Across the room | Inside one strip or matrix |
 | --- | --- | --- |
-| `wash` | Every fixture takes the key colour | The second colour breathes through the middle at low contrast |
-| `anchored` | The key colour holds roughly two thirds; accents take the rest | Short accent runs against a key-coloured field |
-| `gradient` | The palette ramps in order from the first fixture to the last | A smooth ramp, quantised to at most 16 stops |
-| `alternating` | Colours change fixture by fixture | Even blocks, two full cycles down the strip |
-| `scattered` | No two neighbouring fixtures match | Block-sized spread, phase-offset per fixture |
+| `wash` | Every fixture takes the key color | The second color breathes through the middle at low contrast |
+| `anchored` | The key color holds roughly two thirds; accents take the rest | Short accent runs against a key-colored field |
+| `gradient` | The palette ramps in order from the first fixture to the last | A smooth gradient with up to 16 stops |
+| `alternating` | Colors change fixture by fixture | Even blocks, two full cycles down the strip |
+| `scattered` | No two neighboring fixtures match | Block-sized spread, phase-offset per fixture |
 
 ## Light character
 

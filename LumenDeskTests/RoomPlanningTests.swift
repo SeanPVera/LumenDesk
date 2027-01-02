@@ -1082,6 +1082,12 @@ final class RoomCanvasRenderTests: XCTestCase {
         try await capture("room-furnished", RoomCanvasWorkspace(room: room, session: session)
             .defaultAppStorage(preferences), manager, width: 1062, height: 800)
 
+        let sampleLook = try XCTUnwrap(manager.scenes.first)
+        let review = try XCTUnwrap(session.plan(for: sampleLook, manager: manager))
+        XCTAssertEqual(review.overlap, [focus.id])
+        try await capture("look-review", SavedLookReview(plan: review, apply: { _ in }),
+                          manager, width: 490, height: 510)
+
         try await capture("look-composer-680", LookComposerView(
             room: room
         ), manager, width: 680, height: 900)
@@ -1140,7 +1146,7 @@ final class RoomCanvasRenderTests: XCTestCase {
         for (name, device) in standalone {
             try await capture(name, LightPageView(device: device), manager, width: 1280, height: 900)
         }
-        try await capture("looks-library", LooksLibraryView(room: room, compose: {}), manager, width: 860, height: 620)
+        try await capture("looks-library", LooksLibraryView(room: room, review: { _ in }, compose: {}), manager, width: 860, height: 620)
         // Polar screens: Add lights (3 steps), Nanoleaf pairing, Live and
         // the empty room. The Sample Room keeps every one of them offline.
         try await capture("add-lights-discover", AddOrRepairRoomView(selectedRoomID: .constant(room.id), onFinish: {}),
@@ -1174,6 +1180,39 @@ final class RoomCanvasRenderTests: XCTestCase {
                 spatialField: .themeDefault
             ), manager, width: 680, height: 360)
         }
+    }
+
+    /// A grayscale render can look plausible while losing every tint.
+    /// Inspect a bright patch of the nightstand on the actual native layer,
+    /// without the colored fixture markers or the room's direct glow.
+    @MainActor
+    func testBedroomPreservesColorAndDimsWhenOff() async throws {
+        @MainActor func sample(_ tint: Color) async throws -> NSColor {
+            let floor = BedroomFloor(tints: [tint, .black, .black, .black, .black],
+                                     mirrored: false, subdued: false)
+                .frame(width: 480, height: 320)
+            let host = NSHostingView(rootView: floor)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderFront(nil)
+            defer { window.orderOut(nil) }
+            try await Task.sleep(nanoseconds: 180_000_000)
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            // Check the nightstand in either bitmap coordinate convention.
+            let samples = [1, 4].compactMap { row in
+                bitmap.colorAt(x: bitmap.pixelsWide / 5, y: bitmap.pixelsHigh * row / 5)?.usingColorSpace(.sRGB)
+            }
+            return try XCTUnwrap(samples.max(by: { $0.redComponent < $1.redComponent }))
+        }
+        let dark = try await sample(.black)
+        let lit = try await sample(Color(red: 1, green: 0, blue: 0))
+        XCTAssertLessThan(dark.redComponent, 0.5)
+        XCTAssertGreaterThan(lit.redComponent, dark.redComponent + 0.25)
+        XCTAssertGreaterThan(lit.redComponent, lit.blueComponent + 0.25)
     }
 
     @MainActor

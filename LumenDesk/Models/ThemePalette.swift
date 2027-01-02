@@ -174,15 +174,15 @@ enum ThemeDistribution: String, CaseIterable {
     var summary: String {
         switch self {
         case .wash:
-            return "One colour fills the room; strips carry a faint second tone."
+            return "One color fills the room; strips carry a faint second tone."
         case .anchored:
-            return "One colour holds the room; the others appear as accents."
+            return "One color holds the room; the others appear as accents."
         case .gradient:
             return "The palette ramps in order across the room and along strips."
         case .alternating:
-            return "Colours change from fixture to fixture in even blocks."
+            return "Colors change from fixture to fixture in even blocks."
         case .scattered:
-            return "Colours spread so neighbouring fixtures never match."
+            return "Colors spread so neighboring fixtures never match."
         }
     }
 

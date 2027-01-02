@@ -9,7 +9,7 @@ swatch:
   * every theme is uniquely identified and named
   * no two themes ship the same palette, and no pair sits so close in
     hue/saturation/value that a room could not tell them apart
-  * an even-wash theme leads with its brightest colour, because that colour
+  * an even-wash theme leads with its brightest color, because that color
     fills the whole room and the theme's brightness has to mean what it says
   * palettes span warm and cool, bright and low, saturated and restrained,
     rather than clustering into forty-eight variations on one idea
@@ -51,11 +51,11 @@ ROW = re.compile(
 )
 
 DISTRIBUTION_SUMMARY = {
-    "wash": "One colour fills the room; strips carry a faint second tone.",
-    "anchored": "One colour holds the room; the others appear as accents.",
+    "wash": "One color fills the room; strips carry a faint second tone.",
+    "anchored": "One color holds the room; the others appear as accents.",
     "gradient": "The palette ramps in order across the room and along strips.",
-    "alternating": "Colours change from fixture to fixture in even blocks.",
-    "scattered": "Colours spread so neighbouring fixtures never match.",
+    "alternating": "Colors change from fixture to fixture in even blocks.",
+    "scattered": "Colors spread so neighboring fixtures never match.",
 }
 
 FAMILY_ORDER = [
@@ -83,7 +83,7 @@ class Theme:
         self.colors = [int(c.strip(), 16) for c in match["colors"].split(",")]
         self.is_new = self.id not in ORIGINAL_IDS
 
-    # --- colour maths, mirroring PaletteTone ---
+    # --- color math, mirroring PaletteTone ---
 
     def hsv(self) -> list[tuple[float, float, float]]:
         out = []
@@ -93,7 +93,7 @@ class Theme:
         return out
 
     def levels(self) -> list[float]:
-        """Values normalised against the palette's brightest entry, floored the
+        """Values normalized against the palette's brightest entry, floored the
         way LightingTheme.normalizedTones floors them."""
         values = [v for _, _, v in self.hsv()]
         peak = max(values) or 1.0
@@ -161,7 +161,7 @@ def palette_index(distribution: str, position: int, count: int) -> int:
 
 
 def separation(a: Theme, b: Theme) -> float:
-    """Symmetric mean nearest-neighbour distance between two palettes in a
+    """Symmetric mean nearest-neighbor distance between two palettes in a
     cylindrical hue/saturation/value space. Higher means easier to tell apart
     when the two are lit in the same room."""
 
@@ -219,7 +219,7 @@ def audit(themes: list[Theme]) -> list[str]:
 
     for theme in themes:
         check(3 <= len(theme.colors) <= 5,
-              f"{theme.id} has {len(theme.colors)} colours; 3-5 keeps a room legible")
+              f"{theme.id} has {len(theme.colors)} colors; 3-5 keeps a room legible")
         check(0.05 <= theme.brightness <= 1.0, f"{theme.id} brightness {theme.brightness} out of range")
         check(bool(theme.summary), f"{theme.id} has no summary")
         check(theme.distribution in DISTRIBUTION_SUMMARY, f"{theme.id} has an unknown distribution")
@@ -228,7 +228,7 @@ def audit(themes: list[Theme]) -> list[str]:
             values = [v for _, _, v in theme.hsv()]
             ratio = values[0] / max(values)
             check(ratio >= 0.85,
-                  f"{theme.id} washes the room with a colour at {ratio:.0%} of its own palette peak")
+                  f"{theme.id} washes the room with a color at {ratio:.0%} of its own palette peak")
 
     # Nothing should be a near-duplicate of anything else. Pale, low-chroma
     # palettes legitimately cluster near the achromatic axis, so a tight pair
@@ -288,9 +288,9 @@ def document(themes: list[Theme]) -> str:
     add("")
     add(f"{len(themes)} themes. **Output** is the theme's overall brightness. **Spread**")
     add("is how the palette is meant to land across a room and along a strip.")
-    add("**Distribution** shows each colour's share of the fixtures at that spread.")
+    add("**Distribution** shows each color's share of the fixtures at that spread.")
     add("")
-    add("Palettes are authored as chroma plus level. The colour travels to the light at")
+    add("Palettes are authored as chroma plus level. The color travels to the light at")
     add("full value and the level rides the brightness channel, so a LIFX bulb and a")
     add("Govee bulb given the same entry emit the same thing.")
     add("")
@@ -328,15 +328,15 @@ def document(themes: list[Theme]) -> str:
     add("")
     add("| Spread | Across the room | Inside one strip or matrix |")
     add("| --- | --- | --- |")
-    add("| `wash` | Every fixture takes the key colour | The second colour breathes through "
+    add("| `wash` | Every fixture takes the key color | The second color breathes through "
         "the middle at low contrast |")
-    add("| `anchored` | The key colour holds roughly two thirds; accents take the rest "
-        "| Short accent runs against a key-coloured field |")
+    add("| `anchored` | The key color holds roughly two thirds; accents take the rest "
+        "| Short accent runs against a key-colored field |")
     add("| `gradient` | The palette ramps in order from the first fixture to the last "
-        "| A smooth ramp, quantised to at most 16 stops |")
-    add("| `alternating` | Colours change fixture by fixture | Even blocks, two full cycles "
+        "| A smooth gradient with up to 16 stops |")
+    add("| `alternating` | Colors change fixture by fixture | Even blocks, two full cycles "
         "down the strip |")
-    add("| `scattered` | No two neighbouring fixtures match | Block-sized spread, phase-offset "
+    add("| `scattered` | No two neighboring fixtures match | Block-sized spread, phase-offset "
         "per fixture |")
     add("")
 

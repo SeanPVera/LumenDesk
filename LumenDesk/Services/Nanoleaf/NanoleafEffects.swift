@@ -379,8 +379,8 @@ extension NanoleafOptionValue {
         case "linDirection": return "Direction"
         case "radDirection": return "Radial direction"
         case "rotDirection": return "Rotation"
-        case "nColorsPerFrame": return "Colours shown"
-        case "mainColorProb": return "Main colour share"
+        case "nColorsPerFrame": return "Colors shown"
+        case "mainColorProb": return "Main color share"
         default:
             // camelCase to words, so an undocumented option still reads.
             var words = ""

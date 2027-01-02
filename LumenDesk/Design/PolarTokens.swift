@@ -8,15 +8,15 @@ import SwiftUI
 enum Polar {
     // Surfaces, deepest first.
     /// App canvas and the Room Stage floor.
-    static let stage = Color(hex: 0x10141B)
+    static let stage = Color(hex: 0x0C0F17)
     /// Sidebar and window chrome, one step up from the stage.
-    static let deck = Color(hex: 0x171B22)
+    static let deck = Color(hex: 0x121620)
     /// Panels, header bars and sheets.
-    static let desk = Color(hex: 0x1B1F26)
+    static let desk = Color(hex: 0x171B25)
     /// Cards and control wells.
-    static let raised = Color(hex: 0x282D36)
+    static let raised = Color(hex: 0x232834)
     /// Selected or hovered cards.
-    static let raisedHi = Color(hex: 0x303641)
+    static let raisedHi = Color(hex: 0x303543)
     /// Stage geometry: grid and room walls.
     static let wall = Color(hex: 0x3C4552)
 
@@ -26,21 +26,21 @@ enum Polar {
 
     // Text.
     /// Primary text.
-    static let chalk = Color(hex: 0xF5F6FA)
+    static let chalk = Color(hex: 0xF3F5FA)
     /// Secondary text (AA on stage and desk).
     static let meter = Color(hex: 0xB9C2CE)
 
     // Action and identity.
     /// Focus, tints and accent text. Filled actions use accentFill.
-    static let accent = Color(hex: 0x91C2FF)
+    static let accent = Color(hex: 0xB9D8FF)
     /// Darker blue for white text on prominent controls.
     static let accentFill = Color(hex: 0x245EC9)
     /// Background for a destructive action.
     static let attentionFill = Color(hex: 0x291620)
     /// Secondary accent and the success glow.
-    static let mint = Color(hex: 0x72DFB3)
+    static let mint = Color(hex: 0x86E2C2)
     /// Selection ring.
-    static let select = Color(hex: 0xB0D4FF)
+    static let select = Color(hex: 0xB9D8FF)
     /// Supporting hues for room identity dots and charts.
     static let violet = Color(hex: 0xA78BFA)
     static let coral = Color(hex: 0xFF8C6B)
@@ -50,7 +50,7 @@ enum Polar {
     static let confirm = mint
     static let pending = Color(hex: 0xF5C542)
     static let changed = Color(hex: 0xB5BED2)
-    static let attention = Color(hex: 0xFF9884)
+    static let attention = Color(hex: 0xFFAD91)
 
     /// Stable identity colour for the n-th room in the sidebar.
     static func roomTint(_ index: Int) -> Color {

@@ -88,7 +88,7 @@ struct NanoleafSceneLibrary: View {
                         .disabled(ownedByShow)
                 }
                 if effect.hasEditableParameters {
-                    Button("Edit colours and motion\u{2026}") { editing = effect }
+                    Button("Edit colors and motion\u{2026}") { editing = effect }
                         .disabled(ownedByShow || device.isStale)
                 }
             }
@@ -181,18 +181,18 @@ struct NanoleafEffectEditor: View {
 
     private var paletteEditor: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Colours").font(.headline)
+            Text("Colors").font(.headline)
             ForEach(Array(definition.palette.indices), id: \.self) { index in
                 HStack(spacing: 10) {
-                    ColorPicker("Colour \(index + 1)", selection: paletteBinding(index), supportsOpacity: false)
+                    ColorPicker("Color \(index + 1)", selection: paletteBinding(index), supportsOpacity: false)
                     Button {
                         definition.palette.remove(at: index)
-                    } label: { Image(systemName: "minus.circle").accessibilityLabel("Remove colour \(index + 1)") }
+                    } label: { Image(systemName: "minus.circle").accessibilityLabel("Remove color \(index + 1)") }
                     .buttonStyle(.plain)
                     .disabled(definition.palette.count <= 1)
                 }
             }
-            Button("Add colour") {
+            Button("Add color") {
                 definition.palette.append(definition.palette.last ?? NanoleafPaletteColor(hue: 0, saturation: 100, brightness: 100))
             }
             .buttonStyle(LumenSecondaryButtonStyle(compact: true))

@@ -703,7 +703,7 @@ extension LightManager {
         )
         var parts: [String] = []
         if plan.solidCount > 0, theme.colors.count > 1 {
-            parts.append("\(plan.solidCount) single-colour fixture\(plan.solidCount == 1 ? "" : "s") hold one palette colour each")
+            parts.append("\(plan.solidCount) single-color fixture\(plan.solidCount == 1 ? "" : "s") hold one palette color each")
         }
         if plan.spatialCount > 0 {
             parts.append("\(plan.spatialCount) spatial fixture\(plan.spatialCount == 1 ? " carries" : "s carry") the palette across its surface")

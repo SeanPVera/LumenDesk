@@ -38,9 +38,9 @@ enum LookBrush: String, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .original: return "Keeps the theme\u{2019}s original spread and brightness."
-        case .spatialWash: return "One key colour fills the room; spatial fixtures hold a quiet secondary tone."
+        case .spatialWash: return "One key color fills the room; spatial fixtures hold a quiet secondary tone."
         case .gradient: return "The palette travels through fixture order and across supported surfaces."
-        case .exactFixture: return "Choose the exact palette colour each selected fixture should hold."
+        case .exactFixture: return "Choose the exact palette color each selected fixture should hold."
         }
     }
 }
@@ -108,6 +108,9 @@ struct LookComposerView: View {
     @State private var showingStage: Bool = false
     @State private var showingPalettes: Bool = false
     @State private var confirmingDiscard: Bool = false
+    @State private var reviewingPreview = false
+    @State private var previewCandidates: Set<String> = []
+    @State private var previewConsent = PreviewConsent()
     @State private var exported: RoomLookBackupDocument? = nil
     @FocusState private var editingName: Bool
 
@@ -169,8 +172,10 @@ struct LookComposerView: View {
             // draft stays on screen and nothing is sent.
             guard previewOn else { return }
             do { try await Task.sleep(nanoseconds: 140_000_000) } catch { return }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, previewOn else { return }
+            // Lights already agreed to follow the edit. A new one asks first.
             sendPreview()
+            askToWidenPreview()
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumenCommand)) { note in
             switch LumenCommandBus.command(from: note) {
@@ -181,6 +186,17 @@ struct LookComposerView: View {
         }
         // Swiping the sheet away would drop the draft without asking.
         .interactiveDismissDisabled(draft?.hasChanges == true)
+        .confirmationDialog("Preview beyond your selection?", isPresented: $reviewingPreview,
+                            titleVisibility: .visible) {
+            Button(previewCandidates.count == 1 ? "Preview on 1 light" : "Preview on \(previewCandidates.count) lights") {
+                guard draft?.activeIDs == previewCandidates else { return }
+                previewConsent.approve(previewCandidates)
+                sendPreview()
+            }
+            Button("Cancel", role: .cancel) { previewConsent.decline() }
+        } message: {
+            Text("This draft includes lights outside the original selection. Preview will use \(previewNames).")
+        }
         .confirmationDialog("Discard your changes to this Look?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive) { dismiss() }
             Button("Keep editing", role: .cancel) {}
@@ -493,7 +509,7 @@ struct LookComposerView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help("Recolour the included lights with \(palette.name)")
+        .help("Recolor the included lights with \(palette.name)")
     }
 
     private var columnHeader: some View {
@@ -544,7 +560,7 @@ struct LookComposerView: View {
 
     private func previewControls(_ draft: LookComposition) -> some View {
         let eligibility = manager.previewEligibility(for: draft.activeIDs)
-        let status = previewStatus(eligibility)
+        let status = previewStatus(draft, eligibility)
         return VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: previewBinding) {
                 Text("Preview on lights").font(.polarUI(14, weight: .semibold))
@@ -564,9 +580,12 @@ struct LookComposerView: View {
         }
     }
 
-    private func previewStatus(_ eligibility: LookPreviewEligibility) -> String {
+    private func previewStatus(_ draft: LookComposition, _ eligibility: LookPreviewEligibility) -> String {
         if previewOn, let report = manager.previewReport() {
-            return "\(report.summary). Close puts them back; Save keeps them."
+            let held = previewConsent.heldBack(from: draft.activeIDs).count
+            let note = held == 0 ? ""
+                : " \(held) more in this Look \(held == 1 ? "is" : "are") outside your selection and not in the preview. Turn Preview off and on to add \(held == 1 ? "it" : "them")."
+            return "\(report.summary). Close puts them back; Save keeps them.\(note)"
         }
         if let reason = eligibility.reason { return "Preview off. \(reason)" }
         guard eligibility.eligible < eligibility.requested else {
@@ -575,15 +594,40 @@ struct LookComposerView: View {
         return "Preview off. \(eligibility.eligible) of \(eligibility.requested) lights can show it; the rest aren\u{2019}t answering."
     }
 
+    private var previewNames: String {
+        tableLights.filter { previewCandidates.contains($0.id) }.map {
+            let room = roomOf($0.id)?.name ?? "No room"
+            return "\($0.label) (\(room))"
+        }.joined(separator: ", ")
+    }
+
     private var previewBinding: Binding<Bool> {
         Binding(get: { previewOn }, set: { on in
-            if on { sendPreview() } else { manager.endPreview(ownedBy: owner, restore: true) }
+            guard on else {
+                manager.endPreview(ownedBy: owner, restore: true)
+                return
+            }
+            previewConsent = PreviewConsent(
+                opening: target.deviceIDs(in: manager.devices(in: currentRoom).map(\.id)))
+            if !askToWidenPreview() { sendPreview() }
         })
     }
 
+    /// Names every light in the draft before the preview reaches one nobody
+    /// has agreed to. False when there is nothing to ask.
+    @discardableResult
+    private func askToWidenPreview() -> Bool {
+        guard let draft, previewConsent.mustAsk(about: draft.activeIDs) else { return false }
+        previewCandidates = draft.activeIDs
+        reviewingPreview = true
+        return true
+    }
+
+    /// Only ever to lights the person has agreed to, whoever calls this.
     private func sendPreview() {
         guard let draft else { return }
-        manager.previewComposedLook(draft.previewSnapshots(kelvins: kelvins),
+        let snapshots = draft.previewSnapshots(kelvins: kelvins).filter { previewConsent.allowed.contains($0.key) }
+        manager.previewComposedLook(snapshots,
                                     updating: previewOn ? manager.rehearsalSceneID : nil,
                                     owner: owner, name: draft.trimmedName.isEmpty ? "Look" : draft.trimmedName)
     }
@@ -686,7 +730,7 @@ struct ComposerPaletteBrowser: View {
     var body: some View {
         let groups = Self.matches(query)
         VStack(spacing: 0) {
-            PolarSheetHeader(title: "All palettes", detail: "Recolours the lights included in this Look.",
+            PolarSheetHeader(title: "All palettes", detail: "Recolors the lights included in this Look.",
                              doneTitle: "Close") { dismiss() }
             TextField("Find a palette", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -768,10 +812,10 @@ private struct LookComposerRow: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .stroke(row.included ? Polar.rule : Polar.ruleSoft, lineWidth: 1))
         .confirmationDialog("Replace the layout on \(device.label)?", isPresented: $confirmingFlatten, titleVisibility: .visible) {
-            Button("Use one colour", role: .destructive) { row.replacesLayout = true }
+            Button("Use one color", role: .destructive) { row.replacesLayout = true }
             Button("Keep the layout", role: .cancel) {}
         } message: {
-            Text("This Look holds a layout for this light. One colour replaces it when you save.")
+            Text("This Look holds a layout for this light. One color replaces it when you save.")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(device.label)
@@ -851,13 +895,13 @@ private struct LookComposerRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Change\u{2026}") { confirmingFlatten = true }
                     .buttonStyle(PolarButtonStyle(kind: .quiet, compact: true))
-                    .accessibilityLabel("Replace the layout on \(device.label) with one colour")
+                    .accessibilityLabel("Replace the layout on \(device.label) with one color")
             }
         } else {
             HStack(spacing: 10) {
-                ColorPicker("\(device.label) colour", selection: colorBinding, supportsOpacity: false)
+                ColorPicker("\(device.label) color", selection: colorBinding, supportsOpacity: false)
                     .polarColorWell(row.color, width: max(30, PolarTouch.minimum), height: max(22, PolarTouch.minimum))
-                    .accessibilityLabel("\(device.label) colour")
+                    .accessibilityLabel("\(device.label) color")
                 Text(row.hex).font(.polarMono(12)).foregroundStyle(Polar.meter)
                 if row.hasLayout {
                     Button("Keep layout") { row.replacesLayout = false }

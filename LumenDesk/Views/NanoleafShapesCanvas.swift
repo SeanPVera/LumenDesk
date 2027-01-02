@@ -235,7 +235,7 @@ struct NanoleafWallCanvas: View {
     }
 
     private func accessibilityValue(for panelID: Int, selected: Bool) -> String {
-        let colour = display.colors[panelID].map { NanoleafPanelColor(rgb: $0).spokenDescription } ?? "colour unknown"
+        let colour = display.colors[panelID].map { NanoleafPanelColor(rgb: $0).spokenDescription } ?? "color unknown"
         return selected ? "\(colour), selected" : colour
     }
 }

@@ -171,6 +171,139 @@ final class RoomSessionTests: XCTestCase {
         XCTAssertFalse(RoomWorkspaceLayout.usesInspector(size: CGSize(width: 375, height: 600), accessibilityText: false))
     }
 
+    func testRoomLayoutReservesTheDockAndQuickLooksAt375Points() {
+        let shortHeight: CGFloat = 667 - 64
+        let reserved: CGFloat = 184 + 44 + 112 + 32
+        let height = RoomWorkspaceLayout.compactHeight(count: 5, height: shortHeight, reserved: reserved)
+        XCTAssertEqual(height + reserved, shortHeight)
+        XCTAssertGreaterThanOrEqual(height, 220)
+        XCTAssertTrue(RoomWorkspaceLayout.usesPortraitInspector(
+            size: CGSize(width: 744, height: 1050), accessibilityText: false))
+        XCTAssertFalse(RoomWorkspaceLayout.usesPortraitInspector(
+            size: CGSize(width: 744, height: 1050), accessibilityText: true))
+        XCTAssertFalse(RoomWorkspaceLayout.usesPortraitInspector(
+            size: CGSize(width: 375, height: 812), accessibilityText: false))
+    }
+
+    func testGuideMirroringChangesTheLightPassAndNeverMovesAnAnchor() {
+        let sample = Room(name: "Sample Room")
+        XCTAssertEqual(RoomGuide.initial(for: sample, demo: true), .bedroom)
+        XCTAssertEqual(RoomGuide.initial(for: sample, demo: false), .outline)
+        XCTAssertEqual(RoomGuide.initial(for: Room(name: "Bedroom"), demo: false), .outline)
+        let point = BedroomLighting.points[0]
+        XCTAssertEqual(BedroomLighting.weight(at: point, from: point, mirrored: false), 1)
+        XCTAssertLessThan(BedroomLighting.weight(at: point, from: point, mirrored: true), 0.01)
+        let pass = BedroomLighting.Source(position: point, color: .red, brightness: 0.8)
+        let output = BedroomLighting.tints(from: [pass], mirrored: false)
+        XCTAssertEqual(output.count, 5)
+        XCTAssertGreaterThan(output[0].rgbComponents.r, output[2].rgbComponents.r)
+        XCTAssertEqual(BedroomLighting.tints(from: [], mirrored: false)[0].rgbComponents.r, 0, accuracy: 0.001)
+    }
+
+    func testSavedLookOverlapAndOtherRoomRequireSeparateChoices() throws {
+        let bedroom = Room(name: "Bedroom", lightIDs: ["bed", "desk", "missing", "lamp"])
+        let hall = Room(name: "Hall", lightIDs: ["hall"])
+        let state = DeviceSnapshot(isOn: true, brightness: 0.42, hue: 0.2, saturation: 0.6)
+        let look = LightingScene(name: "Dusk", snapshots: ["desk": state, "bed": state, "missing": state])
+        func plan(_ target: RoomTarget, in origin: Room) -> SavedLookPlan? {
+            SavedLookPlan(look: look, rooms: [bedroom, hall], currentID: origin.id,
+                          target: target, available: ["bed", "desk", "lamp", "hall"])
+        }
+        let focus = try XCTUnwrap(plan(.lights(["bed"]), in: bedroom))
+        XCTAssertEqual(focus.recipients(.selected), ["bed"])
+        XCTAssertEqual(focus.saved, ["bed", "desk"])
+        XCTAssertEqual(focus.omittedCount, 1)
+        XCTAssertNil(plan(.lights([]), in: bedroom))
+        XCTAssertNil(plan(.lights(["missing"]), in: bedroom))
+        XCTAssertNil(plan(.lights([]), in: hall))
+        let outside = try XCTUnwrap(plan(.lights(["lamp"]), in: bedroom))
+        XCTAssertTrue(outside.recipients(.selected).isEmpty)
+        let different = try XCTUnwrap(plan(.wholeRoom, in: hall))
+        XCTAssertTrue(different.changesRoom)
+        XCTAssertTrue(different.recipients(.selected).isEmpty)
+        XCTAssertEqual(different.recipients(.saved), ["bed", "desk"])
+    }
+
+    func testSavedLookReviewSendsOnlyToApprovedLightsAndRejectsAStaleReview() async throws {
+        let rig = LightRig()
+        let first = try await rig.addLIFX("Bedside")
+        let second = try await rig.addLIFX("Desk")
+        let room = try rig.room("Bedroom", [first, second])
+        let state = DeviceSnapshot(isOn: true, brightness: 0.24, hue: 0.1, saturation: 0.8)
+        let look = try XCTUnwrap(rig.manager.saveComposedLook(name: "Dusk",
+                                                            snapshots: [first.id: state, second.id: state]))
+        let session = RoomCanvasSessionStore()
+        session.select(room, devices: rig.manager.devices)
+        session.chooseLight(first.id, extending: false)
+        rig.lifx.clear()
+        session.review(look, manager: rig.manager)
+        XCTAssertEqual(session.presentedSheet, .savedLook)
+        let plan = try XCTUnwrap(session.savedLookPlan)
+        XCTAssertTrue(rig.lifx.log.isEmpty)
+        session.selectNone()
+        session.apply(plan, choice: .saved, manager: rig.manager)
+        try await rig.quiet()
+        XCTAssertTrue(rig.lifx.log.isEmpty)
+        session.chooseLight(first.id, extending: false)
+        session.apply(plan, choice: .selected, manager: rig.manager)
+        try await rig.quiet()
+        XCTAssertEqual(rig.lifx.lights, [first.backendID])
+        XCTAssertEqual(session.target, .lights([first.id]))
+        rig.lifx.clear()
+        session.apply(plan, choice: .saved, manager: rig.manager)
+        try await rig.quiet()
+        XCTAssertTrue(rig.lifx.lights.contains(second.backendID))
+        XCTAssertEqual(session.target, .lights([first.id, second.id]))
+    }
+
+    func testApplyingALookKeepsTheWholeRoomAsTheTarget() async throws {
+        let rig = LightRig()
+        let first = try await rig.addLIFX("Bedside")
+        let second = try await rig.addLIFX("Desk")
+        let room = try rig.room("Bedroom", [first, second])
+        let state = DeviceSnapshot(isOn: true, brightness: 0.24, hue: 0.1, saturation: 0.8)
+        let look = try XCTUnwrap(rig.manager.saveComposedLook(name: "Dusk", snapshots: [first.id: state]))
+        let session = RoomCanvasSessionStore()
+        session.select(room, devices: rig.manager.devices)
+        rig.lifx.clear()
+
+        let plan = try XCTUnwrap(session.plan(for: look, manager: rig.manager))
+        session.apply(plan, choice: .saved, manager: rig.manager)
+        try await rig.quiet()
+        XCTAssertEqual(rig.lifx.lights, [first.backendID], "The Look still goes only to its own light")
+        XCTAssertEqual(session.target, .wholeRoom, "The next control is still for the whole room")
+    }
+
+    func testBackToTheRoomListDropsASelectionItCannotShow() async throws {
+        let rig = LightRig()
+        let first = try await rig.addLIFX("Bedside")
+        let second = try await rig.addLIFX("Desk")
+        let room = try rig.room("Bedroom", [first, second])
+        let state = DeviceSnapshot(isOn: true, brightness: 0.24, hue: 0.1, saturation: 0.8)
+        let look = try XCTUnwrap(rig.manager.saveComposedLook(name: "Dusk", snapshots: [first.id: state]))
+        let session = RoomCanvasSessionStore()
+        session.select(room, devices: rig.manager.devices)
+        session.beginSelecting()
+        XCTAssertNil(session.plan(for: look, manager: rig.manager), "None stays none inside the room")
+
+        session.setCompactPath([])
+        XCTAssertEqual(session.target, .wholeRoom)
+        XCTAssertNotNil(session.plan(for: look, manager: rig.manager), "The list offers the Look again")
+    }
+
+    func testTheRoomListStaysOpenOnlyWhereBothColumnsFit() {
+        for size in [CGSize(width: 1133, height: 690), CGSize(width: 1366, height: 970)] {
+            XCTAssertTrue(RoomWorkspaceLayout.keepsRoomList(size: size), "\(size)")
+            XCTAssertTrue(RoomWorkspaceLayout.usesInspector(
+                size: CGSize(width: size.width - 250, height: 600), accessibilityText: false), "\(size)")
+        }
+        // Upright iPads, a half window, and the widest phone on its side.
+        for size in [CGSize(width: 744, height: 1080), CGSize(width: 1024, height: 1310),
+                     CGSize(width: 678, height: 970), CGSize(width: 956, height: 400)] {
+            XCTAssertFalse(RoomWorkspaceLayout.keepsRoomList(size: size), "\(size)")
+        }
+    }
+
     func testRoomFocusAndMembershipAreSeparate() {
         let session = RoomCanvasSessionStore()
         session.select(Room(name: "Bedroom", lightIDs: ["a", "b", "c"]), devices: lights("a", "b", "c"))

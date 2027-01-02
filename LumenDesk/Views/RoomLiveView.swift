@@ -20,7 +20,7 @@ private enum RoomLiveResponse: String, CaseIterable, Identifiable {
         switch self {
         case .calm: return "Restrained level and slow palette movement."
         case .pulse: return "Brightness follows the beat without flashes."
-        case .spatial: return "Colour travels through room order and addressable surfaces."
+        case .spatial: return "Color travels through room order and addressable surfaces."
         }
     }
 
@@ -83,8 +83,9 @@ struct RoomLiveView: View {
                 } else {
                     ScrollView {
                         VStack(spacing: 0) {
+                            if isRunning { stage.frame(height: 210).padding(12) }
                             controls
-                            stage.frame(height: 240).padding(12)
+                            if !isRunning { stage.frame(height: 240).padding(12) }
                         }
                     }
                 }
@@ -137,7 +138,11 @@ struct RoomLiveView: View {
                     .foregroundStyle(Polar.pending)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if isRunning {
+            if let show {
+                Label("\(show.sourceName) · \(responseName)", systemImage: "waveform")
+                    .font(.polarUI(13, weight: .medium))
+                    .foregroundStyle(Polar.select)
+                    .accessibilityIdentifier("live-source")
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { keepButton; stopButton }
                     VStack(spacing: 8) { keepButton; stopButton }

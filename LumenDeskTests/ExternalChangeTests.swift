@@ -47,7 +47,7 @@ final class ExternalChangeTests: XCTestCase {
                            after: reading(on: false, brightness: 0.8, hex: "#3366FF", kelvin: 2_700, after: 30))
         XCTAssertEqual(moved.differences.map(\.field), [.power, .brightness, .colour, .whitePoint])
         XCTAssertEqual(moved.differenceSummary,
-                       "Power On \u{2192} Off, Brightness 40% \u{2192} 80%, Colour #FF8800 \u{2192} #3366FF, White point 3500 K \u{2192} 2700 K")
+                       "Power On \u{2192} Off, Brightness 40% \u{2192} 80%, Color #FF8800 \u{2192} #3366FF, White point 3500 K \u{2192} 2700 K")
     }
 
     func testEveryReadingThatCountsAsAChangeHasSomethingToShow() {
@@ -72,7 +72,7 @@ final class ExternalChangeTests: XCTestCase {
                            vendor: "Nanoleaf", evidence: .controllerScene(name: "Forest"))
         XCTAssertEqual(moved.differenceSummary,
                        "Mode Panel layout or stream \u{2192} Scene \u{201C}Forest\u{201D}")
-        XCTAssertEqual(ExternalChange.modeName(.init(colorMode: "hs")), "One colour")
+        XCTAssertEqual(ExternalChange.modeName(.init(colorMode: "hs")), "One color")
         XCTAssertEqual(ExternalChange.modeName(.init(colorMode: "ct")), "White")
     }
 
@@ -323,7 +323,7 @@ final class ExternalChangeTests: XCTestCase {
         manager.overrideExternalChange(deviceIDs: [device.id])
         XCTAssertEqual(device.kelvin, 2_700)
         XCTAssertEqual(manager.commandState(for: device.id).summary, "Color temperature 2700 kelvin",
-                       "The colour command alone would bring the light back in RGB")
+                       "The color command alone would bring the light back in RGB")
 
         // White at that temperature confirms it.
         try await sent(device, by: manager)

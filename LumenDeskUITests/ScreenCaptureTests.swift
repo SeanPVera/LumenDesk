@@ -17,6 +17,45 @@ final class ScreenCaptureTests: TouchTestCase {
         keep("default-14-landscape")
     }
 
+    private func checkQuickLooksClearTheDock() {
+        let dock = see("room-dock")
+        for key in ["evening", "reading", "movie", "bright"] {
+            let tile = see("quick-look-\(key)")
+            XCTAssertTrue(tile.isHittable)
+            XCTAssertLessThanOrEqual(tile.frame.maxY, dock.frame.minY + 1, "\(key) behind the dock")
+            XCTAssertLessThanOrEqual(tile.frame.maxX, app.frame.width)
+        }
+    }
+
+    func testQuickLooksClearTheDockAndColorOpensInPlace() {
+        openBedroom()
+        settle(0.6)
+        checkQuickLooksClearTheDock()
+        tap("orb-Bedside")
+        tap("room-dock-controls")
+        XCTAssertTrue(see("room-output-mode").exists)
+        XCTAssertTrue(see("orb-Bedside").isHittable)
+        XCTAssertTrue(see("room-brightness").isHittable)
+        XCTAssertEqual(see("room-dock-title").label, "Bedside")
+        keep("default-16-inline-color")
+        tap("room-dock-controls")
+        XCTAssertTrue(see("quick-look-bright").isHittable)
+    }
+
+    /// A phone on its side shows less page than the plan is tall, so the
+    /// controls have to be brought into view and not just opened.
+    func testColorOpensInViewOnItsSide() {
+        openBedroom()
+        turn(.landscapeLeft)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        tap("room-dock-controls")
+        let mode = see("room-output-mode")
+        settle(1)
+        keep("default-17-landscape-color")
+        XCTAssertGreaterThan(mode.frame.minY, 0, "Color opened above the screen")
+        XCTAssertLessThanOrEqual(mode.frame.maxY, see("room-dock").frame.minY + 1, "Color opened behind the dock")
+    }
+
     func testMovieLookOnTheWholeRoom() {
         openBedroom()
         let before = value("light-row-Bedside")
@@ -27,7 +66,9 @@ final class ScreenCaptureTests: TouchTestCase {
         tap("orb-Bedside")
         XCTAssertEqual(see("room-dock-title").label, "Bedside")
         settle(1)
+        // The longer command status must not put the tiles behind the dimmer.
         keep("default-15-movie")
+        checkQuickLooksClearTheDock()
     }
 
     func testScreensAtAVeryLargeTextSize() {

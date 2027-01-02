@@ -39,6 +39,9 @@ final class TabletTests: TouchTestCase {
         turn(orientation)
         openBedroom()
         XCTAssertTrue(see("begin-select").isHittable)
+        if orientation.isLandscape {
+            XCTAssertTrue(see("room-row-Bedroom").isHittable, "Choosing a room put the list away")
+        }
         keep("\(name)-01-room")
 
         let before = value("light-row-Lamp")

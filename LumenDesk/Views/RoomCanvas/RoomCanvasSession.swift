@@ -220,11 +220,15 @@ final class RoomCanvasSessionStore: ObservableObject {
             manager.publishError("The Look or its lights changed. Review the selection again.")
             return
         }
+        // The whole room stays the whole room, lights that answer later
+        // included. Only lights the person chose give way to the ones they
+        // approved here.
+        let keepsWholeRoom = target == .wholeRoom
         if reviewed.changesRoom || editorDeviceID != nil || compactPath.isEmpty {
             select(room, devices: manager.devices(in: room))
         }
         endSelecting()
-        selectedFixtureIDs = ids
+        if !keepsWholeRoom { selectedFixtureIDs = ids }
         manager.applyLook(look, deviceIDs: ids)
     }
 
@@ -274,6 +278,10 @@ final class RoomCanvasSessionStore: ObservableObject {
         if path.isEmpty {
             if isSelecting { isSelecting = false }
             if isArranging { isArranging = false }
+            // The list shows no selection, so one left behind here could only
+            // block a saved Look without saying why. Opening a room starts
+            // from the whole room as well.
+            if target != .wholeRoom { target = .wholeRoom }
         }
         if compactPath != path { compactPath = path }
     }

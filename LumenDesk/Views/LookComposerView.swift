@@ -110,6 +110,7 @@ struct LookComposerView: View {
     @State private var confirmingDiscard: Bool = false
     @State private var reviewingPreview = false
     @State private var previewCandidates: Set<String> = []
+    @State private var previewConsent = PreviewConsent()
     @State private var exported: RoomLookBackupDocument? = nil
     @FocusState private var editingName: Bool
 
@@ -172,7 +173,9 @@ struct LookComposerView: View {
             guard previewOn else { return }
             do { try await Task.sleep(nanoseconds: 140_000_000) } catch { return }
             guard !Task.isCancelled, previewOn else { return }
+            // Lights already agreed to follow the edit. A new one asks first.
             sendPreview()
+            askToWidenPreview()
         }
         .onReceive(NotificationCenter.default.publisher(for: .lumenCommand)) { note in
             switch LumenCommandBus.command(from: note) {
@@ -187,9 +190,10 @@ struct LookComposerView: View {
                             titleVisibility: .visible) {
             Button(previewCandidates.count == 1 ? "Preview on 1 light" : "Preview on \(previewCandidates.count) lights") {
                 guard draft?.activeIDs == previewCandidates else { return }
+                previewConsent.approve(previewCandidates)
                 sendPreview()
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) { previewConsent.decline() }
         } message: {
             Text("This draft includes lights outside the original selection. Preview will use \(previewNames).")
         }
@@ -556,7 +560,7 @@ struct LookComposerView: View {
 
     private func previewControls(_ draft: LookComposition) -> some View {
         let eligibility = manager.previewEligibility(for: draft.activeIDs)
-        let status = previewStatus(eligibility)
+        let status = previewStatus(draft, eligibility)
         return VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: previewBinding) {
                 Text("Preview on lights").font(.polarUI(14, weight: .semibold))
@@ -576,9 +580,12 @@ struct LookComposerView: View {
         }
     }
 
-    private func previewStatus(_ eligibility: LookPreviewEligibility) -> String {
+    private func previewStatus(_ draft: LookComposition, _ eligibility: LookPreviewEligibility) -> String {
         if previewOn, let report = manager.previewReport() {
-            return "\(report.summary). Close puts them back; Save keeps them."
+            let held = previewConsent.heldBack(from: draft.activeIDs).count
+            let note = held == 0 ? ""
+                : " \(held) more in this Look \(held == 1 ? "is" : "are") outside your selection and not in the preview. Turn Preview off and on to add \(held == 1 ? "it" : "them")."
+            return "\(report.summary). Close puts them back; Save keeps them.\(note)"
         }
         if let reason = eligibility.reason { return "Preview off. \(reason)" }
         guard eligibility.eligible < eligibility.requested else {
@@ -600,20 +607,27 @@ struct LookComposerView: View {
                 manager.endPreview(ownedBy: owner, restore: true)
                 return
             }
-            guard let draft else { return }
-            let opening = target.deviceIDs(in: manager.devices(in: currentRoom).map(\.id))
-            if draft.activeIDs.isSubset(of: opening) {
-                sendPreview()
-            } else {
-                previewCandidates = draft.activeIDs
-                reviewingPreview = true
-            }
+            previewConsent = PreviewConsent(
+                opening: target.deviceIDs(in: manager.devices(in: currentRoom).map(\.id)))
+            if !askToWidenPreview() { sendPreview() }
         })
     }
 
+    /// Names every light in the draft before the preview reaches one nobody
+    /// has agreed to. False when there is nothing to ask.
+    @discardableResult
+    private func askToWidenPreview() -> Bool {
+        guard let draft, previewConsent.mustAsk(about: draft.activeIDs) else { return false }
+        previewCandidates = draft.activeIDs
+        reviewingPreview = true
+        return true
+    }
+
+    /// Only ever to lights the person has agreed to, whoever calls this.
     private func sendPreview() {
         guard let draft else { return }
-        manager.previewComposedLook(draft.previewSnapshots(kelvins: kelvins),
+        let snapshots = draft.previewSnapshots(kelvins: kelvins).filter { previewConsent.allowed.contains($0.key) }
+        manager.previewComposedLook(snapshots,
                                     updating: previewOn ? manager.rehearsalSceneID : nil,
                                     owner: owner, name: draft.trimmedName.isEmpty ? "Look" : draft.trimmedName)
     }

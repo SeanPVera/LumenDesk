@@ -117,7 +117,9 @@ struct RoomCanvasShellView: View {
     @AppStorage(AppPreferenceKey.roomCanvasOpenRequest) private var openRoomRequest = ""
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var columns: NavigationSplitViewVisibility = .detailOnly
+    @State private var columns: NavigationSplitViewVisibility = .automatic
+    /// Whether the window has space for the room list beside an open room.
+    @State private var keepsRoomList = false
     #else
     @State private var columns: NavigationSplitViewVisibility = .all
     #endif
@@ -288,7 +290,7 @@ struct RoomCanvasShellView: View {
             NavigationSplitView(columnVisibility: $columns) {
                 RoomCanvasSidebar(session: session, isCompact: false, didSelectRoom: {
                     #if os(iOS)
-                    columns = .detailOnly
+                    if !keepsRoomList { columns = .detailOnly }
                     #endif
                 })
                     #if os(macOS)
@@ -305,14 +307,31 @@ struct RoomCanvasShellView: View {
                     }
                 }
             }
-            #if os(iOS)
-            .navigationSplitViewStyle(.prominentDetail)
-            .onChange(of: session.selectedRoomID) { _ in columns = .detailOnly }
-            #else
             .navigationSplitViewStyle(.balanced)
+            #if os(iOS)
+            .background(GeometryReader { proxy in
+                let fits = RoomWorkspaceLayout.keepsRoomList(size: proxy.size)
+                Color.clear
+                    .onAppear { fitRoomList(fits) }
+                    .onChange(of: fits) { fitRoomList($0) }
+            }
+            // The whole window, so a keyboard can't pass for a rotation.
+            .ignoresSafeArea())
+            .onChange(of: session.selectedRoomID) { _ in
+                if !keepsRoomList { columns = .detailOnly }
+            }
             #endif
         }
     }
+
+    #if os(iOS)
+    /// Rotating or resizing past the limit opens or closes the list. Within
+    /// either side of it, the list stays as the person left it.
+    private func fitRoomList(_ fits: Bool) {
+        keepsRoomList = fits
+        columns = fits ? .all : .detailOnly
+    }
+    #endif
 
     @ViewBuilder
     private var roomDetail: some View {
@@ -450,7 +469,9 @@ struct RoomCanvasShellView: View {
     @ViewBuilder
     private var statusOverlays: some View {
         VStack(spacing: 8) {
-            if let summary = manager.lastActionSummary, manager.lookPreview == nil,
+            // The preview's own message is on the shelf already.
+            if let summary = manager.lastActionSummary,
+               manager.lookPreview == nil || !summary.hasPrefix("Previewing"),
                !(manager.isDemoMode && summary.localizedCaseInsensitiveContains("Sample Room")) {
                 HStack(spacing: 10) {
                     Label(summary, systemImage: "info.circle")
@@ -853,6 +874,13 @@ enum RoomWorkspaceLayout {
         !accessibilityText && size.width >= 630 && size.height >= 800 && size.height > size.width
     }
 
+    /// An iPad window on its side with space for the 250-point room list and
+    /// the inspector layout next to it. Anywhere smaller, the list closes
+    /// once a room is chosen.
+    static func keepsRoomList(size: CGSize) -> Bool {
+        size.width >= 1010 && size.width > size.height
+    }
+
     /// Reserve measured space for the actual dock, heading, and shelf.
     /// Dense rooms can scroll instead of packing targets into unsafe rows.
     static func compactHeight(count: Int, height: CGFloat, reserved: CGFloat) -> CGFloat {
@@ -941,7 +969,11 @@ struct RoomCanvasWorkspace: View {
             if targets.isEmpty { showingOutput = false }
         }
         .onChange(of: running) { _ in showingOutput = false }
-        .onChange(of: manager.lookPreview?.id) { _ in showingOutput = false }
+        // Changing every previewed light ends the preview. The controls that
+        // did it have to stay under the finger.
+        .onChange(of: manager.lookPreview?.id) { id in
+            if id != nil { showingOutput = false }
+        }
         .onDisappear { if session.isArranging { session.isArranging = false } }
     }
 
@@ -953,7 +985,7 @@ struct RoomCanvasWorkspace: View {
             if running { RoomLiveBar(room: currentRoom, openControls: { session.present(.live) }).padding(.horizontal) }
             ScrollView {
                 VStack(spacing: PolarSpacing.sm) {
-                    if suspended || (isOffline && !running) { notices(pinnedLive: false) }
+                    if suspended || isOffline { notices(pinnedLive: true) }
                     planTools
                     if !listOnly || session.isArranging {
                         field(showsGuide: true)
@@ -1113,6 +1145,7 @@ struct RoomCanvasWorkspace: View {
                     .background(GeometryReader { proxy in
                         Color.clear.preference(key: ToolsHeightKey.self, value: proxy.size.height)
                     })
+                    .id("room-tools")
                 if !listFirst || inlineOutput { lightList() }
                 inspector(showsPrimaryControls: running, extrasOnly: !running)
                     .background(Polar.desk, in: RoundedRectangle(cornerRadius: Polar.radiusCard))
@@ -1141,7 +1174,8 @@ struct RoomCanvasWorkspace: View {
             }
             .scrollDisabled(session.isArranging)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if hasLights && !session.isArranging {
+                // Arranging puts the dimmer away, never Stop and restore.
+                if hasLights && (running || !session.isArranging) {
                     Group {
                         if running {
                             RoomLiveBar(room: currentRoom, openControls: { session.present(.live) })
@@ -1156,8 +1190,18 @@ struct RoomCanvasWorkspace: View {
                                 editingOutput: inlineOutput, listOnly: listOnly,
                                 shortWindow: height < 410,
                                 toggleOutput: {
-                                    showingOutput.toggle()
-                                    scroll.scrollTo("room-top", anchor: .top)
+                                    let opening = !inlineOutput
+                                    showingOutput = opening
+                                    // Once the controls are laid out, bring them above the
+                                    // dock: a phone on its side, a notice or a preview leaves
+                                    // them below it. The page doesn't move if they fit.
+                                    DispatchQueue.main.async {
+                                        if opening {
+                                            scroll.scrollTo("room-tools", anchor: .bottom)
+                                        } else {
+                                            scroll.scrollTo("room-top", anchor: .top)
+                                        }
+                                    }
                                 },
                                 toggleList: {
                                     showingOutput = false
@@ -2561,10 +2605,12 @@ private struct RoomSelectionInspector: View {
         }
     }
 
+    /// Each at full value. A LIFX light reports its color that way, with the
+    /// level apart, so a darker swatch would lose its tick once it answers.
     private static let accents: [(name: String, color: Color)] = [
         ("honey", Color(hex: 0xFFAD65)), ("coral", Color(hex: 0xFF7969)),
         ("rose", Color(hex: 0xFF72AA)), ("iris", Color(hex: 0xAE96FF)),
-        ("sky", Color(hex: 0x60D6FA)), ("mint", Color(hex: 0x76EDBC))
+        ("sky", Color(hex: 0x62DAFF)), ("mint", Color(hex: 0x7FFFCA))
     ]
 
     /// Only offer points in the intersection of the actual device ranges.

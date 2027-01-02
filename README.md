@@ -15,6 +15,8 @@ is active.
 - A room-only navigator replaces feature-level destinations. On iPhone, and in
   iPad windows too narrow for two columns, tapping a room opens it; Back returns
   to the list. Wider windows keep the rooms and the open room side by side.
+  On an upright iPad, or in a smaller iPad window, the room list closes once
+  you choose a room.
 - The live canvas shows literal fixture color, output level, reachability, and
   relative placement. Saved lights keep their name and place before discovery
   finds them, and the room says how many are responding. Room thumbnails share
@@ -111,7 +113,9 @@ The Look Composer has one row per light: whether it is in the Look, on or off,
 color, and level.
 
 - Starting a preview outside the original selection names the lights and
-  asks first. You can still edit and save a draft without starting a preview.
+  asks first. So does including another light while the preview runs; decline,
+  and the preview goes on without it. You can still edit and save a draft
+  without starting a preview.
 - **This room** or **All rooms** sets which lights can change at all. Lights in
   other rooms change only if you include them. Editing one room's part of a Look
   that covers several leaves the rest of it as saved.

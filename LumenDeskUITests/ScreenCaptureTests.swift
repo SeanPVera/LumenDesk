@@ -42,6 +42,20 @@ final class ScreenCaptureTests: TouchTestCase {
         XCTAssertTrue(see("quick-look-bright").isHittable)
     }
 
+    /// A phone on its side shows less page than the plan is tall, so the
+    /// controls have to be brought into view and not just opened.
+    func testColorOpensInViewOnItsSide() {
+        openBedroom()
+        turn(.landscapeLeft)
+        defer { XCUIDevice.shared.orientation = .portrait }
+        tap("room-dock-controls")
+        let mode = see("room-output-mode")
+        settle(1)
+        keep("default-17-landscape-color")
+        XCTAssertGreaterThan(mode.frame.minY, 0, "Color opened above the screen")
+        XCTAssertLessThanOrEqual(mode.frame.maxY, see("room-dock").frame.minY + 1, "Color opened behind the dock")
+    }
+
     func testMovieLookOnTheWholeRoom() {
         openBedroom()
         let before = value("light-row-Bedside")

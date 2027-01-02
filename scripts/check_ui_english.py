@@ -13,9 +13,14 @@ US = {
     "cancelled": "canceled", "cancelling": "canceling",
     "recognise": "recognize", "neighbour": "neighbor", "metre": "meter",
     "favourite": "favorite", "labelled": "labeled", "behaviour": "behavior",
+    "quantise": "quantize", "customise": "customize", "optimise": "optimize",
+    "organise": "organize", "analyse": "analyze", "catalogue": "catalog",
+    "recognising": "recognizing", "customising": "customizing", "organising": "organizing",
+    "labelling": "labeling", "centring": "centering", "customisable": "customizable",
 }
 SPELLING = re.compile(
-    r"\b(?:re)?(" + "|".join(US) + r")(?:s|ing|ed|d|ful|less)?\b", re.IGNORECASE
+    r"\b(?:un|re|dis|mis|multi)?(" + "|".join(US) + r")(?:s|ing|ed|d|ful|less|able|hood|hoods)?\b",
+    re.IGNORECASE,
 )
 # Match strings before comment markers inside them, e.g. URLs. Ignore
 # expression identifiers such as snapshot.metre and \(colour).
@@ -45,9 +50,14 @@ def main():
         for line, word, replacement in issues(path.read_text(encoding="utf-8")):
             print(f"{path.relative_to(ROOT.parent)}:{line}: use {replacement!r} for {word!r}")
             failed = True
+    for name in ("README.md", "THEME_CATALOG.md"):
+        for line, value in enumerate((ROOT.parent / name).read_text(encoding="utf-8").splitlines(), 1):
+            for match in SPELLING.finditer(value):
+                print(f"{name}:{line}: check US spelling of {match[0]!r}")
+                failed = True
     if failed:
         sys.exit(1)
-    print(f"US spelling check passed for {len(files)} app source files.")
+    print(f"US spelling check passed for {len(files)} app source files, the README, and the theme catalog.")
 
 
 if __name__ == "__main__":

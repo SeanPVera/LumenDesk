@@ -105,7 +105,7 @@ Govee bulb given the same entry emit the same thing.
 | --- | --- | --- |
 | `wash` | Every fixture takes the key color | The second color breathes through the middle at low contrast |
 | `anchored` | The key color holds roughly two thirds; accents take the rest | Short accent runs against a key-colored field |
-| `gradient` | The palette ramps in order from the first fixture to the last | A smooth ramp, quantised to at most 16 stops |
+| `gradient` | The palette ramps in order from the first fixture to the last | A smooth gradient with up to 16 stops |
 | `alternating` | Colors change fixture by fixture | Even blocks, two full cycles down the strip |
 | `scattered` | No two neighboring fixtures match | Block-sized spread, phase-offset per fixture |
 

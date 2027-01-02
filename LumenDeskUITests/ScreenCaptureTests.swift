@@ -17,9 +17,7 @@ final class ScreenCaptureTests: TouchTestCase {
         keep("default-14-landscape")
     }
 
-    func testQuickLooksClearTheDockAndColorOpensInPlace() {
-        openBedroom()
-        settle(0.6)
+    private func checkQuickLooksClearTheDock() {
         let dock = see("room-dock")
         for key in ["evening", "reading", "movie", "bright"] {
             let tile = see("quick-look-\(key)")
@@ -27,6 +25,12 @@ final class ScreenCaptureTests: TouchTestCase {
             XCTAssertLessThanOrEqual(tile.frame.maxY, dock.frame.minY + 1, "\(key) behind the dock")
             XCTAssertLessThanOrEqual(tile.frame.maxX, app.frame.width)
         }
+    }
+
+    func testQuickLooksClearTheDockAndColorOpensInPlace() {
+        openBedroom()
+        settle(0.6)
+        checkQuickLooksClearTheDock()
         tap("orb-Bedside")
         tap("room-dock-controls")
         XCTAssertTrue(see("room-output-mode").exists)
@@ -48,7 +52,9 @@ final class ScreenCaptureTests: TouchTestCase {
         tap("orb-Bedside")
         XCTAssertEqual(see("room-dock-title").label, "Bedside")
         settle(1)
+        // The longer command status must not put the tiles behind the dimmer.
         keep("default-15-movie")
+        checkQuickLooksClearTheDock()
     }
 
     func testScreensAtAVeryLargeTextSize() {

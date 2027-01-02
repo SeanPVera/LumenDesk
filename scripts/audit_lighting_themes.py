@@ -333,7 +333,7 @@ def document(themes: list[Theme]) -> str:
     add("| `anchored` | The key color holds roughly two thirds; accents take the rest "
         "| Short accent runs against a key-colored field |")
     add("| `gradient` | The palette ramps in order from the first fixture to the last "
-        "| A smooth ramp, quantised to at most 16 stops |")
+        "| A smooth gradient with up to 16 stops |")
     add("| `alternating` | Colors change fixture by fixture | Even blocks, two full cycles "
         "down the strip |")
     add("| `scattered` | No two neighboring fixtures match | Block-sized spread, phase-offset "

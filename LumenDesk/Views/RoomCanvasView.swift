@@ -992,6 +992,7 @@ struct RoomCanvasWorkspace: View {
                         }
                         .padding(18)
                         shelf
+                            .padding(.horizontal, Self.isTouch ? 18 : 0)
                     } else {
                         emptyRoom
                     }
@@ -1226,7 +1227,7 @@ struct RoomCanvasWorkspace: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
                     planPicker
-                    roomStatus
+                    statusButton(compact: true)
                     Spacer(minLength: 0)
                     selectButton
                 }
@@ -1297,7 +1298,12 @@ struct RoomCanvasWorkspace: View {
     }
 
     /// One entry for every kind of recovery, including outside changes.
-    private var roomStatus: some View {
+    private var roomStatus: some View { statusButton(compact: false) }
+
+    /// Keep the status in the same 44-point row when a command moves
+    /// from Confirmed to Sent, not confirmed. Give the words two lines
+    /// before moving the whole button below the picker.
+    private func statusButton(compact: Bool) -> some View {
         let summary = RoomStatusSummary(lights: lights, missing: missing, manager: manager)
         let status = summary.status
         let count = summary.counts[status] ?? 0
@@ -1308,6 +1314,9 @@ struct RoomCanvasWorkspace: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(count == 0 ? status.title : "\(count) \(status.phrase(count: count))")
                         .foregroundStyle(Polar.chalk)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(width: compact ? 94 : nil, alignment: .leading)
                     if let responding = summary.respondingText {
                         Text(responding)
                             .foregroundStyle(Polar.meter)
@@ -2520,7 +2529,7 @@ private struct RoomSelectionInspector: View {
 
     private var colorControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            PolarFlow(spacing: inlineOnly ? 1 : 4) {
+            PolarFlow(spacing: inlineOnly ? 1 : (PolarTouch.minimum > 0 ? 2 : 4)) {
                 ForEach(Self.accents, id: \.name) { swatch in
                     let chosen = targets.allSatisfy { $0.color.rgbDistance(to: swatch.color) < 0.012 }
                     Button { request(.colour(swatch.color)) } label: {

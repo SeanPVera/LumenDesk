@@ -23,13 +23,12 @@ is active.
 - **Plan** and **List** share one selection. iPad places the inspector and
   light list below the plan in portrait and beside it in landscape when
   space allows. A narrow window uses the phone layout.
-- Choose a visual guide in the room menu or above the plan. Bedroom and
-  adds a furnished plan. You can also pick Lounge, Studio, or Outline.
-  Only the simulated Sample Room starts furnished. Other rooms use
-  Outline until you choose a guide on this device. Mirror or change
-  the guide without moving lights.
-  Bedroom combines six local renders with the current fixture colors,
-  levels and positions. It illustrates relative lighting, not measured lux.
+- Choose **Visual guide** in the room menu or above the plan. Only
+  the Sample Room starts furnished. Other rooms start with **Outline**.
+  Pick **Bedroom**, **Lounge**, or **Studio** to add furniture. Change
+  or mirror the guide on this device without moving saved lights.
+  **Bedroom** combines six local renders with fixture colors, levels,
+  and positions to show relative lighting. It does not measure lux.
 - Selection exposes shared power, brightness, white point, and color controls,
   and every control names who it changes. White point offers only what all the
   selected models can show, and says which light sets the limit.

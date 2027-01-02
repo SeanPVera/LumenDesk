@@ -36,6 +36,8 @@ the install steps, so write each entry for someone deciding whether to update.
 - Deleting a room asks first. Deleted rooms and Looks can be put back later from
   Settings › Backup, and earlier versions of a Look from its menu.
 - White point offers only what each model can show.
+- **Pairing a Nanoleaf Essentials bulb** now says how. The bulb has no button, so
+  you tap Connect to API in the Nanoleaf app, then start pairing here.
 
 ## 2.1 - 2026-10-19
 

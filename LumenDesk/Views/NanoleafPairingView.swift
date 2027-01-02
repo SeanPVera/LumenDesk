@@ -5,7 +5,8 @@ import SwiftUI
 /// The timing of a Polar pairing attempt, kept pure so it can be tested.
 ///
 /// 1. Hold: a 7-second countdown while the person holds the controller's
-///    power button until its LED flashes. Nothing is sent.
+///    power button until its LED flashes. Nothing is sent. An Essentials bulb
+///    has no button; its window is already open by now, and outlasts this.
 /// 2. Listen: LumenDesk asks the controller for a token with the existing
 ///    pairing call (`LightManager.pairNanoleaf`, POST /api/v1/new). The
 ///    controller refuses (401/403, `.pairingWindowClosed`) until its pairing
@@ -36,6 +37,49 @@ enum NanoleafPairingSchedule {
     }
 }
 
+/// How to open a light's 30-second pairing window, in words.
+///
+/// A panel controller opens it from its power button. An Essentials bulb has
+/// no button: Nanoleaf's Matter WiFi Essentials Open API says its window can
+/// only be opened from the Nanoleaf app, with Connect to API in the device's
+/// settings. Opening it comes before Start, because on a phone going to the
+/// other app suspends this one. That document also doesn't promise the model
+/// in what a bulb advertises, so a light of unknown model gets both.
+struct NanoleafPairingGuide: Equatable {
+    let title: String
+    let steps: [String]
+    /// Shown over the countdown, before anything is sent.
+    let waiting: String
+    /// What to do once the window closed without a token.
+    let retry: String
+
+    private static let noToken = "No token within \(NanoleafPairingSchedule.windowSeconds)s."
+    private static let openBulbWindow = "In the Nanoleaf app, open the bulb\u{2019}s Device Settings, tap Connect to API, then Enable. Come straight back and press Start pairing, because the bulb accepts a new app for only 30 seconds."
+    private static let missingBulbOption = "No Connect to API? Look for Enable API under Advanced Settings and turn it on, or update the bulb: it needs firmware 3.0.10 or later. Bulbs that use Thread instead of Wi\u{2011}Fi can\u{2019}t be paired here."
+
+    init(family: NanoleafProductFamily?) {
+        switch family {
+        case .shapes, .lightPanels:
+            title = "Hold the controller power button 5\u{2013}7 seconds"
+            steps = ["Press Start pairing, then hold. The LED flashes when it enters pairing; keep holding until the countdown finishes."]
+            waiting = "Hold the button\u{2026}"
+            retry = "\(Self.noToken) Hold the button until the LED flashes and retry, or check Wi\u{2011}Fi."
+        case .essentials:
+            title = "Tap Connect to API in the Nanoleaf app"
+            steps = ["An Essentials bulb has no button. \(Self.openBulbWindow)", Self.missingBulbOption]
+            waiting = "Asking the bulb in a moment\u{2026}"
+            retry = "\(Self.noToken) Tap Connect to API in the Nanoleaf app again, come straight back and retry, or check Wi\u{2011}Fi."
+        case nil:
+            title = "Let the light accept a new app"
+            steps = ["Shapes or Aurora: press Start pairing, then hold the controller\u{2019}s power button 5\u{2013}7 seconds. The LED flashes when it enters pairing; keep holding until the countdown finishes.",
+                     "Essentials bulb: it has no button. \(Self.openBulbWindow)",
+                     Self.missingBulbOption]
+            waiting = "Hold the button, or just wait for a bulb\u{2026}"
+            retry = "\(Self.noToken) Hold the button until the LED flashes, or for a bulb tap Connect to API in the Nanoleaf app again. Then retry, or check Wi\u{2011}Fi."
+        }
+    }
+}
+
 enum NanoleafPairingPhase: Equatable {
     case ready
     case holding(remaining: Int)
@@ -53,9 +97,9 @@ enum NanoleafPairingPhase: Equatable {
 
 // MARK: - Pair Nanoleaf sheet
 
-/// Polar "Pair Nanoleaf" sheet: 1 found on your network, 2 hold the power
-/// button with a countdown, 3 room assignment, plus success, failure and
-/// retry. The next action is always in the bar at the bottom, clear of the
+/// Polar "Pair Nanoleaf" sheet: 1 found on your network, 2 open the light's
+/// pairing window, with a countdown, 3 room assignment, plus success, failure
+/// and retry. The next action is always in the bar at the bottom, clear of the
 /// keyboard. Uses `LightManager.pairNanoleaf` unchanged.
 struct NanoleafPairingView: View {
     @EnvironmentObject private var manager: LightManager
@@ -95,6 +139,11 @@ struct NanoleafPairingView: View {
     private var chosenRoomID: UUID? { destination?.wrappedValue ?? roomID }
     private var selectedCandidate: NanoleafCandidate? {
         manager.nanoleafCandidates.first { $0.id == serviceID } ?? (candidate?.id == serviceID ? candidate : nil)
+    }
+    /// From what the light advertises, or what it said when it was paired.
+    private var guide: NanoleafPairingGuide {
+        NanoleafPairingGuide(family: NanoleafProductFamily(model: selectedCandidate?.model)
+                             ?? manager.devices.first { $0.brand == .nanoleaf && $0.address == host }?.nanoleafFamily)
     }
 
     var body: some View {
@@ -245,16 +294,19 @@ struct NanoleafPairingView: View {
     private var stepHold: some View {
         stepCard(number: 2, active: phase.isBusy) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Hold the controller power button 5\u{2013}7 seconds")
+                Text(guide.title)
                     .font(.polarUI(14, weight: .semibold))
-                Text("Press Start pairing, then hold. The LED flashes when it enters pairing; keep holding until the countdown finishes. An Essentials bulb has no button, so if the Nanoleaf app offers a local pairing option for it, turn that on before you start.")
-                    .font(.polarUI(12))
-                    .foregroundStyle(Polar.meter)
                     .fixedSize(horizontal: false, vertical: true)
+                ForEach(guide.steps, id: \.self) { step in
+                    Text(step)
+                        .font(.polarUI(12))
+                        .foregroundStyle(Polar.meter)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 switch phase {
                 case .holding(let remaining):
                     countdown(clock: remaining, fraction: Double(NanoleafPairingSchedule.holdSeconds - remaining) / Double(NanoleafPairingSchedule.windowSeconds),
-                              caption: "Hold the button\u{2026}")
+                              caption: guide.waiting)
                 case .listening(let elapsed):
                     countdown(clock: NanoleafPairingSchedule.windowSeconds - elapsed,
                               fraction: Double(elapsed) / Double(NanoleafPairingSchedule.windowSeconds),
@@ -472,7 +524,7 @@ struct NanoleafPairingView: View {
                     let failure = error as? NanoleafError ?? .unavailable
                     guard NanoleafPairingSchedule.shouldRetry(failure, elapsedSeconds: elapsed) else {
                         phase = .failed(failure == .pairingWindowClosed
-                                        ? "No token within \(NanoleafPairingSchedule.windowSeconds)s. Hold the button until the LED flashes and retry, or check Wi\u{2011}Fi."
+                                        ? guide.retry
                                         : failure.localizedDescription)
                         ScreenReader.announce("Not paired")
                         return

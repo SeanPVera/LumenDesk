@@ -90,6 +90,35 @@ brings up the system's Local Network prompt, and offers the Sample Room instead.
 - Every edited name is saved on Open room, Return or not. Lights that aren't
   answering are counted, and stay in the room marked Needs attention.
 
+### Pairing Nanoleaf
+
+LIFX and Govee lights need no pairing. A Nanoleaf light does, once, and how it
+accepts a new app depends on the product. Set it up in the Nanoleaf app first,
+on the same network as LumenDesk. Then choose **Pair…** beside it in Add lights
+or under **Settings › Network**, where you can also type its address.
+
+**Shapes and Aurora**
+
+1. Press **Start pairing**, then hold the controller's power button for 5–7
+   seconds, until its LED flashes.
+2. Keep holding until the countdown finishes.
+
+**Essentials Wi-Fi bulbs** have no button, so the Nanoleaf app lets LumenDesk in:
+
+1. In the Nanoleaf app, open the bulb's **Device Settings**, tap **Connect to
+   API**, then **Enable**.
+2. Come straight back to LumenDesk and press **Start pairing**. The bulb accepts
+   a new app for only 30 seconds.
+
+If **Connect to API** isn't there, look for **Enable API** under **Advanced
+Settings** and turn it on, or update the bulb: it needs firmware 3.0.10 or
+later. Essentials bulbs that use Thread instead of Wi-Fi have no local API and
+can't be paired. Steps follow Nanoleaf's [Matter WiFi Essentials Open API][nl-essentials].
+
+[nl-essentials]: https://nanoleaf.atlassian.net/wiki/spaces/nlapid/pages/2296381472
+
+### Deleting rooms
+
 Deleting a room always asks and names its lights. Deleted rooms and Looks wait
 under **Settings › Backup › Recently deleted**; a room comes back with its lights
 and their places.
@@ -167,8 +196,9 @@ unattended automation.
 - Govee LAN lights, including recognized RGBIC segment and fixed-zone models
 - Nanoleaf Shapes and Aurora, including pairing, controller layouts, per-panel
   designs, and live panel output
-- Nanoleaf Essentials Wi-Fi bulbs (NL75 A19/E26), paired over the same local
-  API and driven as a single color/white emitter
+- Nanoleaf Essentials Wi-Fi bulbs (NL75 A19/E26), [paired from the Nanoleaf
+  app](#pairing-nanoleaf) and driven over the same local API as a single
+  color/white emitter
 
 Unknown or partially reported hardware falls back to a safe single-color
 capability. Physical output is best-effort: the app distinguishes a sent

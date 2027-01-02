@@ -301,7 +301,7 @@ enum NanoleafError: LocalizedError, Equatable {
         switch self {
         case .invalidAddress: return "Enter a device IP address or local hostname and a port from 1 to 65535."
         case .pairingRequired: return "Nanoleaf access expired. Pair this controller again."
-        case .pairingWindowClosed: return "Hold the controller’s power button for 5–7 seconds until its LED flashes, then press Pair within 30 seconds."
+        case .pairingWindowClosed: return "The light isn’t accepting new apps. Hold a controller’s power button for 5–7 seconds until its LED flashes, or for an Essentials bulb tap Connect to API in the Nanoleaf app, then pair within 30 seconds."
         case .unsupportedModel: return "This integration supports Nanoleaf Shapes (NL42), Aurora Light Panels (NL22), and Wi-Fi Essentials bulbs (NL75)."
         case .invalidResponse: return "The Nanoleaf controller returned an unreadable response."
         case .unavailable: return "Cannot reach the Nanoleaf controller. Check its power and your local network connection."

@@ -78,6 +78,26 @@ final class PolarComposerTests: XCTestCase {
         XCTAssertEqual(NanoleafPairingSchedule.clock(30), "0:30")
     }
 
+    func testPairingInstructionsMatchHowEachLightOpensItsWindow() {
+        func words(_ family: NanoleafProductFamily?) -> String {
+            let guide = NanoleafPairingGuide(family: family)
+            return ([guide.title, guide.waiting, guide.retry] + guide.steps).joined(separator: " ")
+        }
+        // Nanoleaf opens a bulb's window only from its app. Nothing may tell
+        // someone to hold a button the bulb doesn't have.
+        let bulb = words(.essentials)
+        XCTAssertTrue(bulb.contains("Connect to API"))
+        XCTAssertTrue(bulb.contains("has no button"))
+        XCTAssertFalse(bulb.localizedCaseInsensitiveContains("hold"))
+        for family in [NanoleafProductFamily.shapes, .lightPanels] {
+            XCTAssertTrue(words(family).contains("Hold the button"))
+            XCTAssertFalse(words(family).contains("Connect to API"))
+        }
+        // A typed address, or a light that doesn't advertise its model.
+        XCTAssertTrue(words(nil).contains("Connect to API"))
+        XCTAssertTrue(words(nil).contains("power button"))
+    }
+
     func testAddLightsHasThreeSteps() {
         XCTAssertEqual(AddLightsStep.allCases.count, 3)
         XCTAssertEqual(AddLightsStep.discover.caption, "Step 1 of 3 \u{00B7} Find lights")

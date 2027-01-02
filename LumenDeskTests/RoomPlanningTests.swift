@@ -1161,8 +1161,14 @@ final class RoomCanvasRenderTests: XCTestCase {
                           manager, width: 520, height: 660)
         try await capture("nanoleaf-pairing-failed", NanoleafPairingView(
             candidate: shapes, preferredRoomID: room.id,
-            initialPhase: .failed("No token within 30s. Hold the button until the LED flashes and retry, or check Wi\u{2011}Fi.")
+            initialPhase: .failed(NanoleafPairingGuide(family: .shapes).retry)
         ), manager, width: 520, height: 660)
+        let bulb = NanoleafCandidate(id: "render-bulb", name: "Essentials A19 2E7",
+                                     endpoint: try NanoleafEndpoint(host: "192.0.2.11", port: 16021), model: "NL75K1")
+        try await capture("nanoleaf-pairing-bulb", NanoleafPairingView(candidate: bulb, preferredRoomID: room.id),
+                          manager, width: 520, height: 660)
+        try await capture("nanoleaf-pairing-address", NanoleafPairingView(preferredRoomID: room.id, initialHost: "192.0.2.12"),
+                          manager, width: 520, height: 760)
         try await capture("live", RoomLiveView(room: room), manager, width: 960, height: 640)
         try await capture("empty-room", RoomCanvasEmptyState(openSetup: {}), manager, width: 1000, height: 640)
         #if os(macOS)
